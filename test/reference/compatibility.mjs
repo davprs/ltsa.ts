@@ -168,10 +168,12 @@ function compareCheck(output, result, operation) {
   if (operation === 'progress') {
     const expected = [...new Set(Array.from(output.matchAll(/^Progress violation: (.+)$/gm), match => match[1].trim().split(/\s+/)).flat())].sort();
     if (!expected.length && !output.includes('No progress violations detected')) return `unexpected Java progress output: ${output.trim()}`;
-    const actual = checkProgress(result.lts, result.progress);
-    const names = [...new Set(actual.map(violation => violation.property))].sort();
+    const actual = checkProgress(result.model);
+    if (actual.kind === 'inconclusive') return actual.diagnostics.map(diagnostic => diagnostic.message).join('; ');
+    const obligations = actual.obligations.filter(obligation => obligation.kind === 'violation');
+    const names = [...new Set(obligations.map(obligation => obligation.property))].sort();
     if (JSON.stringify(names) !== JSON.stringify(expected)) return `Java progress violations: ${expected}, TS: ${names}`;
-    for (const witness of actual) {
+    for (const witness of obligations.flatMap(obligation => obligation.witnesses)) {
       const invalid = validateWitness(result.lts, witness.prefix, witness.cycle);
       if (invalid) return invalid;
     }

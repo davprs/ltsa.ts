@@ -117,17 +117,22 @@ test('default Progress uses one aggregate whole-alphabet obligation', () => {
   const result = compile('P = (spin -> P) + {ghost}.');
   assert.equal(result.ok, true, JSON.stringify(result));
   assert.deepEqual(result.lts.alphabet, ['ghost', 'spin']);
-  assert.deepEqual(checkProgress(result.lts), []);
+  const satisfied = checkProgress(result.model);
+  assert.equal(satisfied.kind, 'satisfied');
+  assert.equal(satisfied.obligations.length, 1);
+  assert.equal(satisfied.obligations[0].property, 'DEFAULT');
 
   const ending = compile('P = (spin -> P | serve -> END).');
   assert.equal(ending.ok, true, JSON.stringify(ending));
-  const violations = checkProgress(ending.lts);
-  assert.equal(violations.length, 1, JSON.stringify(violations));
-  assert.equal(violations[0].property, 'DEFAULT');
-  assert.deepEqual(violations[0].prefix.map(edge => edge.action), ['serve']);
-  assert.deepEqual(violations[0].cycle, []);
-  assert.deepEqual(violations[0].actions, []);
-  assert.equal(violations[0].terminalState.kind, 'end');
+  const progress = checkProgress(ending.model);
+  assert.equal(progress.kind, 'violation');
+  assert.equal(progress.obligations.length, 1, JSON.stringify(progress));
+  const violation = progress.obligations[0].witnesses[0];
+  assert.equal(violation.property, 'DEFAULT');
+  assert.deepEqual(violation.prefix.map(edge => edge.action), ['serve']);
+  assert.deepEqual(violation.cycle, []);
+  assert.deepEqual(violation.terminal.actions, []);
+  assert.equal(violation.terminal.state.kind, 'end');
 });
 
 test('Progress reports successful END as an empty terminal-set violation without calling it deadlock', () => {
@@ -136,16 +141,17 @@ test('Progress reports successful END as an empty terminal-set violation without
     progress SERVE = {serve}
   `);
   assert.equal(result.ok, true, JSON.stringify(result));
-  const violations = checkProgress(result.lts, result.progress);
-  assert.equal(violations.length, 1, JSON.stringify(violations));
-  const violation = violations[0];
+  const progress = checkProgress(result.model);
+  assert.equal(progress.kind, 'violation');
+  assert.equal(progress.obligations[0].witnesses.length, 1, JSON.stringify(progress));
+  const violation = progress.obligations[0].witnesses[0];
   const terminal = result.lts.states.find(state => state.kind === 'end');
   assert.equal(violation.property, 'SERVE');
   assert.deepEqual(violation.prefix.map(edge => edge.action), ['serve']);
   assert.deepEqual(violation.cycle, []);
-  assert.deepEqual(violation.states, [terminal.id]);
-  assert.deepEqual(violation.actions, []);
-  assert.deepEqual(violation.terminalState, { id: terminal.id, kind: 'end' });
+  assert.deepEqual(violation.terminal.states, [terminal.id]);
+  assert.deepEqual(violation.terminal.actions, []);
+  assert.deepEqual(violation.terminal.state, { id: terminal.id, kind: 'end' });
   assert.equal(checkSafety(result.lts).kind, 'satisfied');
 });
 
@@ -156,13 +162,14 @@ test('Progress certificates cover every transition in a nonempty terminal SCC', 
     progress NEVER = {never}
   `);
   assert.equal(result.ok, true, JSON.stringify(result));
-  const violations = checkProgress(result.lts, result.progress);
-  assert.equal(violations.length, 1, JSON.stringify(violations));
-  const witness = violations[0];
+  const progress = checkProgress(result.model);
+  assert.equal(progress.kind, 'violation');
+  assert.equal(progress.obligations[0].witnesses.length, 1, JSON.stringify(progress));
+  const witness = progress.obligations[0].witnesses[0];
   assert.deepEqual(witness.prefix, []);
-  assert.deepEqual(witness.states, [0, 1]);
-  assert.deepEqual(witness.actions, ['a', 'b', 'c', 'd']);
-  assert.equal(witness.terminalState, undefined);
+  assert.deepEqual(witness.terminal.states, [0, 1]);
+  assert.deepEqual(witness.terminal.actions, ['a', 'b', 'c', 'd']);
+  assert.equal(witness.terminal.state, undefined);
   assert.equal(witness.cycle.at(-1).to, witness.cycle[0].from);
 
   const covered = new Set(witness.cycle.map(({ from, action, to }) => `${from}:${action}:${to}`));
@@ -175,13 +182,14 @@ test('Progress preserves initial STOP and END terminal kinds with empty prefixes
   for (const [body, kind] of [['STOP', 'normal'], ['END', 'end']]) {
     const result = compile(`P = ${body}.\nprogress SERVE = {serve}`);
     assert.equal(result.ok, true, JSON.stringify(result));
-    const violations = checkProgress(result.lts, result.progress);
-    assert.equal(violations.length, 1, `${body}: ${JSON.stringify(violations)}`);
+    const progress = checkProgress(result.model);
+    const violations = progress.obligations[0].witnesses;
+    assert.equal(violations.length, 1, `${body}: ${JSON.stringify(progress)}`);
     assert.deepEqual(violations[0].prefix, []);
     assert.deepEqual(violations[0].cycle, []);
-    assert.deepEqual(violations[0].states, [result.lts.initial]);
-    assert.deepEqual(violations[0].actions, []);
-    assert.deepEqual(violations[0].terminalState, { id: result.lts.initial, kind });
+    assert.deepEqual(violations[0].terminal.states, [result.lts.initial]);
+    assert.deepEqual(violations[0].terminal.actions, []);
+    assert.deepEqual(violations[0].terminal.state, { id: result.lts.initial, kind });
   }
 });
 

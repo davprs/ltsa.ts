@@ -80,6 +80,59 @@ test('Safety witnesses validate independently and load atomically into traversal
   assert.deepEqual(session.snapshot(), before);
 });
 
+test('Progress binds obligations and certificates to a model and exact graph', () => {
+  const compiled = LTSA.compile('P = (spin -> P | serve -> END).\nprogress SERVE = {serve}');
+  const verdict = LTSA.checkProgress(compiled.model);
+  assert.equal(verdict.kind, 'violation');
+  assert.equal(verdict.graph, compiled.lts.id);
+  assert.equal(verdict.obligations.length, 1);
+  assert.equal(verdict.obligations[0].property, 'SERVE');
+  assert.equal(verdict.obligations[0].kind, 'violation');
+  const witness = verdict.obligations[0].witnesses[0];
+  assert.equal(witness.kind, 'progress');
+  assert.equal(witness.graph, compiled.lts.id);
+  assert.deepEqual(witness.assumptions, { fairChoice: true });
+  assert.deepEqual(witness.prefix.map(edge => edge.action), ['serve']);
+  assert.deepEqual(witness.cycle, []);
+  assert.equal(witness.terminal.state.kind, 'end');
+
+  const transformed = LTSA.minimize(compiled.lts);
+  assert.equal(transformed.ok, true);
+  const transformedVerdict = LTSA.checkProgress(compiled.model, { graph: transformed.value });
+  assert.equal(transformedVerdict.obligations[0].witnesses[0].graph, transformed.value.id);
+
+  const components = LTSA.compile('P = (spin -> P).', undefined, { componentOnly: true });
+  const unavailable = LTSA.checkProgress(components.model);
+  assert.equal(unavailable.kind, 'inconclusive');
+  assert.equal(unavailable.diagnostics[0].code, 'graph-unavailable');
+});
+
+test('Progress witness validation checks terminal SCCs and complete Fair Choice walks', () => {
+  const compiled = LTSA.compile(`
+    P = (a -> Q | b -> P),
+    Q = (c -> P | d -> Q).
+    progress NEVER = {never}
+  `);
+  const verdict = LTSA.checkProgress(compiled.model);
+  const witness = JSON.parse(JSON.stringify(verdict.obligations[0].witnesses[0]));
+  assert.deepEqual(LTSA.validateWitness(compiled.lts, witness), { ok: true, value: witness });
+  for (const candidate of [
+    { ...witness, cycle: witness.cycle.slice(1) },
+    { ...witness, terminal: { ...witness.terminal, states: [0] } },
+    { ...witness, obligation: { actions: ['a'] } },
+  ]) {
+    const invalid = LTSA.validateWitness(compiled.lts, candidate);
+    assert.equal(invalid.ok, false);
+    assert.equal(invalid.diagnostics[0].code, 'invalid-witness');
+  }
+
+  const ending = LTSA.compile('P = (serve -> END).\nprogress SERVE = {serve}');
+  const terminal = LTSA.checkProgress(ending.model).obligations[0].witnesses[0];
+  assert.equal(LTSA.validateWitness(ending.lts, terminal).ok, true);
+  const fabricatedLoop = LTSA.validateWitness(ending.lts, { ...terminal, cycle: terminal.prefix });
+  assert.equal(fabricatedLoop.ok, false);
+});
+
 test('component-only compilation returns a reusable source-bound model without a composed graph', () => {
   const source = `
     A = (ready -> work -> A).

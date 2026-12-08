@@ -1,8 +1,11 @@
+import { checkProgress as findProgressViolations } from './checks.js';
 import type { Diagnostic } from './diagnostics.js';
 import { validateGraphDocument } from './graph-document.js';
 import type { Lts, Transition } from './graph-document.js';
+import { compiledModelBinding } from './model.js';
+import type { CompiledModel } from './model.js';
 import { WITNESS_SCHEMA, WITNESS_VERSION } from './witness.js';
-import type { SafetyWitness } from './witness.js';
+import type { ProgressWitness, SafetyWitness } from './witness.js';
 
 export interface CheckOptions {
   /** Maximum number of graph transitions inspected. */
@@ -78,4 +81,72 @@ export function checkSafety(document: unknown, options: CheckOptions = {}): Safe
     }
   }
   return { kind: 'satisfied', graph: graph.id, statistics };
+}
+
+export interface ProgressCheckOptions {
+  readonly graph?: Lts;
+}
+
+export type ProgressObligationResult =
+  | { readonly property: string; readonly kind: 'satisfied' }
+  | { readonly property: string; readonly kind: 'violation'; readonly witnesses: readonly ProgressWitness[] };
+
+export type ProgressResult = CheckResultBase & {
+  readonly obligations: readonly ProgressObligationResult[];
+} & (
+  | { readonly kind: 'satisfied' | 'violation' }
+  | { readonly kind: 'inconclusive'; readonly diagnostics: readonly Diagnostic[] }
+);
+
+export function checkProgress(model: CompiledModel, options: ProgressCheckOptions = {}): ProgressResult {
+  const statistics = { visitedStates: 0, searchSteps: 0 };
+  const binding = compiledModelBinding(model);
+  if (!binding) {
+    return {
+      kind: 'inconclusive', graph: null, statistics, obligations: [],
+      diagnostics: [{ code: 'invalid-model', severity: 'error', message: 'Progress requires a CompiledModel returned by compile', span: null }],
+    };
+  }
+  if (!options.graph && !binding.original) {
+    return {
+      kind: 'inconclusive', graph: null, statistics, obligations: [],
+      diagnostics: [{
+        code: 'graph-unavailable', severity: 'error',
+        message: `The original graph for '${model.target}' is unavailable; supply a graph explicitly`,
+        span: null, target: model.target,
+      }],
+    };
+  }
+  const valid = validateGraphDocument(options.graph ?? binding.original);
+  if (!valid.ok) return { kind: 'inconclusive', graph: null, statistics, obligations: [], diagnostics: valid.diagnostics };
+  const graph = valid.value;
+  const properties = model.progress.length ? model.progress
+    : [{ name: 'DEFAULT', actions: graph.alphabet, condition: undefined }];
+  const violations = findProgressViolations(graph, properties);
+  const transitions = new Map(graph.transitions.map(edge => [`${edge.from}\0${edge.action}\0${edge.to}`, edge]));
+  const project = (edges: readonly { from: number; action: string; to: number }[]) =>
+    edges.map(edge => transitions.get(`${edge.from}\0${edge.action}\0${edge.to}`)!);
+  const obligations: ProgressObligationResult[] = properties.map(property => {
+    const witnesses: ProgressWitness[] = violations.filter(violation => violation.property === property.name)
+      .map(violation => ({
+        schema: WITNESS_SCHEMA, version: WITNESS_VERSION, kind: 'progress', graph: graph.id,
+        property: property.name, assumptions: { fairChoice: true },
+        obligation: {
+          actions: [...property.actions], ...(property.condition ? { condition: [...property.condition] } : {}),
+        },
+        terminal: {
+          states: [...violation.states], actions: [...violation.actions],
+          ...(violation.terminalState ? { state: { ...violation.terminalState } } : {}),
+        },
+        prefix: project(violation.prefix), cycle: project(violation.cycle),
+      }));
+    return witnesses.length ? { property: property.name, kind: 'violation', witnesses }
+      : { property: property.name, kind: 'satisfied' };
+  });
+  statistics.visitedStates = graph.states.length;
+  statistics.searchSteps = graph.transitions.length;
+  return {
+    kind: obligations.some(obligation => obligation.kind === 'violation') ? 'violation' : 'satisfied',
+    graph: graph.id, statistics, obligations,
+  };
 }

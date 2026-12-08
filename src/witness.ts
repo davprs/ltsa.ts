@@ -1,5 +1,6 @@
 import type { OperationResult } from './diagnostics.js';
 import { validateGraphDocument } from './graph-document.js';
+import type { State } from './graph.js';
 import type { Lts, Transition } from './graph-document.js';
 
 export const WITNESS_SCHEMA = 'ltsa.witness' as const;
@@ -28,6 +29,21 @@ export interface SafetyWitness extends WitnessCertificate {
   readonly cycle: readonly [];
 }
 
+export interface ProgressWitness extends WitnessCertificate {
+  readonly kind: 'progress';
+  readonly assumptions: { readonly fairChoice: true };
+  readonly property: string;
+  readonly obligation: {
+    readonly actions: readonly string[];
+    readonly condition?: readonly string[];
+  };
+  readonly terminal: {
+    readonly states: readonly number[];
+    readonly actions: readonly string[];
+    readonly state?: State;
+  };
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -37,6 +53,53 @@ function invalid(graph: Lts, message: string): OperationResult<never> {
     ok: false,
     diagnostics: [{ code: 'invalid-witness', severity: 'error', message, span: null, graph: graph.id }],
   };
+}
+
+function adjacency(graph: Lts, reverse = false): Map<number, Transition[]> {
+  const edges = new Map<number, Transition[]>(graph.states.map(state => [state.id, []]));
+  for (const edge of graph.transitions) edges.get(reverse ? edge.to : edge.from)!.push(edge);
+  return edges;
+}
+
+function shortestDistance(graph: Lts, targets: ReadonlySet<number>, failure = false): number | undefined {
+  const edges = adjacency(graph);
+  const states = new Map(graph.states.map(state => [state.id, state]));
+  const pending: [number, number][] = [[graph.initial, 0]];
+  const seen = new Set(pending.map(([state]) => state));
+  for (const [state, distance] of pending) {
+    const kind = states.get(state)!.kind;
+    if (targets.has(state) || failure && (kind === 'error' || kind === 'normal' && !edges.get(state)!.length)) return distance;
+    for (const edge of edges.get(state)!) {
+      if (seen.has(edge.to)) continue;
+      seen.add(edge.to);
+      pending.push([edge.to, distance + 1]);
+    }
+  }
+}
+
+function reachableFrom(graph: Lts, initial: number, reverse = false): Set<number> {
+  const edges = adjacency(graph, reverse);
+  const reached = new Set([initial]);
+  const pending = [initial];
+  for (const state of pending) {
+    for (const edge of edges.get(state)!) {
+      const next = reverse ? edge.from : edge.to;
+      if (reached.has(next)) continue;
+      reached.add(next);
+      pending.push(next);
+    }
+  }
+  return reached;
+}
+
+function sameNumbers(left: unknown, right: readonly number[]): boolean {
+  return Array.isArray(left) && left.every(Number.isInteger)
+    && JSON.stringify(left) === JSON.stringify(right);
+}
+
+function sameStrings(left: unknown, right: readonly string[]): boolean {
+  return Array.isArray(left) && left.every(value => typeof value === 'string')
+    && JSON.stringify(left) === JSON.stringify(right);
 }
 
 /** Independently replay and validate a persisted witness against exactly one graph. */
@@ -56,51 +119,101 @@ export function validateWitness(document: unknown, witness: unknown): OperationR
     };
   }
   if (witness.graph !== graph.id) return invalid(graph, 'Witness belongs to a different graph');
-  if (witness.kind !== 'safety') return invalid(graph, `Unsupported witness kind '${String(witness.kind)}'`);
-  if (!isRecord(witness.assumptions) || witness.assumptions.fairChoice !== null) {
-    return invalid(graph, 'Safety witnesses must record that Fair Choice is not applicable');
+  if (witness.kind !== 'safety' && witness.kind !== 'progress') {
+    return invalid(graph, `Unsupported witness kind '${String(witness.kind)}'`);
   }
-  if (!Array.isArray(witness.prefix) || !Array.isArray(witness.cycle) || witness.cycle.length) {
-    return invalid(graph, 'Safety witnesses require a prefix and an explicitly empty cycle');
+  if (!Array.isArray(witness.prefix) || !Array.isArray(witness.cycle)) {
+    return invalid(graph, 'Witness prefix and cycle must be arrays');
   }
   const transitions = new Map(graph.transitions.map(edge => [edge.id, edge]));
   const states = new Map(graph.states.map(state => [state.id, state]));
-  let current = graph.initial;
-  const prefix: Transition[] = [];
-  for (const candidate of witness.prefix) {
-    if (!isRecord(candidate) || !Number.isInteger(candidate.id)) return invalid(graph, 'Witness transition is malformed');
-    const edge = transitions.get(candidate.id as number);
-    if (!edge || edge.from !== current || candidate.from !== edge.from || candidate.to !== edge.to
-      || candidate.action !== edge.action) return invalid(graph, 'Witness prefix is not a contiguous graph path');
-    prefix.push(edge);
-    current = edge.to;
-  }
-  if (witness.failure !== 'error' && witness.failure !== 'deadlock' || witness.state !== current) {
-    return invalid(graph, 'Safety witness failure and terminal state do not match its prefix');
-  }
-  const terminal = states.get(current)!;
-  if (witness.failure === 'error' ? terminal.kind !== 'error'
-    : terminal.kind !== 'normal' || graph.transitions.some(edge => edge.from === current)) {
-    return invalid(graph, 'Safety witness does not end at the claimed failure');
+  const read = (candidates: readonly unknown[], initial: number, label: string): { edges: Transition[]; state: number } | DiagnosticFailure => {
+    let state = initial;
+    const edges: Transition[] = [];
+    for (const candidate of candidates) {
+      if (!isRecord(candidate) || !Number.isInteger(candidate.id)) return { failure: 'Witness transition is malformed' };
+      const edge = transitions.get(candidate.id as number);
+      if (!edge || edge.from !== state || candidate.from !== edge.from || candidate.to !== edge.to
+        || candidate.action !== edge.action) return { failure: `Witness ${label} is not a contiguous graph path` };
+      edges.push(edge);
+      state = edge.to;
+    }
+    return { edges, state };
+  };
+  const prefix = read(witness.prefix, graph.initial, 'prefix');
+  if ('failure' in prefix) return invalid(graph, prefix.failure);
+  const cycle = read(witness.cycle, prefix.state, 'cycle');
+  if ('failure' in cycle) return invalid(graph, cycle.failure);
+  if (cycle.edges.length && cycle.state !== prefix.state) return invalid(graph, 'Witness cycle does not return to its starting state');
+
+  if (witness.kind === 'safety') {
+    if (!isRecord(witness.assumptions) || witness.assumptions.fairChoice !== null || cycle.edges.length) {
+      return invalid(graph, 'Safety witnesses require no fairness assumption and an explicitly empty cycle');
+    }
+    if (witness.failure !== 'error' && witness.failure !== 'deadlock' || witness.state !== prefix.state) {
+      return invalid(graph, 'Safety witness failure and terminal state do not match its prefix');
+    }
+    const terminal = states.get(prefix.state)!;
+    if (witness.failure === 'error' ? terminal.kind !== 'error'
+      : terminal.kind !== 'normal' || graph.transitions.some(edge => edge.from === prefix.state)) {
+      return invalid(graph, 'Safety witness does not end at the claimed failure');
+    }
+    if (shortestDistance(graph, new Set(), true) !== prefix.edges.length) {
+      return invalid(graph, 'Safety witness prefix is not a shortest failure trace');
+    }
+    return { ok: true, value: witness as unknown as SafetyWitness };
   }
 
-  const outgoing = new Map<number, Transition[]>(graph.states.map(state => [state.id, []]));
-  for (const edge of graph.transitions) outgoing.get(edge.from)!.push(edge);
-  const pending: [number, number][] = [[graph.initial, 0]];
-  const seen = new Set(pending.map(([state]) => state));
-  let shortest: number | undefined;
-  for (const [state, distance] of pending) {
-    const kind = states.get(state)!.kind;
-    if (kind === 'error' || kind === 'normal' && !outgoing.get(state)!.length) {
-      shortest = distance;
-      break;
-    }
-    for (const edge of outgoing.get(state)!) {
-      if (seen.has(edge.to)) continue;
-      seen.add(edge.to);
-      pending.push([edge.to, distance + 1]);
-    }
+  if (!isRecord(witness.assumptions) || witness.assumptions.fairChoice !== true
+    || typeof witness.property !== 'string' || !witness.property
+    || !isRecord(witness.obligation) || !isRecord(witness.terminal)) {
+    return invalid(graph, 'Progress witness assumptions, obligation, or terminal metadata are malformed');
   }
-  if (shortest !== prefix.length) return invalid(graph, 'Safety witness prefix is not a shortest failure trace');
-  return { ok: true, value: witness as unknown as SafetyWitness };
+  const forward = reachableFrom(graph, prefix.state);
+  const backward = reachableFrom(graph, prefix.state, true);
+  const members = new Set(cycle.edges.length
+    ? [...forward].filter(state => backward.has(state))
+    : [prefix.state]);
+  const outgoing = adjacency(graph);
+  const internal = [...members].flatMap(state => outgoing.get(state)!).filter(edge => members.has(edge.to));
+  if ([...members].some(state => outgoing.get(state)!.some(edge => !members.has(edge.to)))) {
+    return invalid(graph, 'Progress witness terminal set has an outgoing transition');
+  }
+  if (!cycle.edges.length && internal.length) return invalid(graph, 'A nonempty terminal SCC requires a nonempty closed walk');
+  const expectedStates = [...members].sort((left, right) => left - right);
+  const expectedActions = [...new Set(internal.map(edge => edge.action))].sort();
+  if (!sameNumbers(witness.terminal.states, expectedStates) || !sameStrings(witness.terminal.actions, expectedActions)) {
+    return invalid(graph, 'Progress witness terminal states or actions do not match the SCC');
+  }
+  if (!Array.isArray(witness.obligation.actions)
+    || !witness.obligation.actions.every(action => typeof action === 'string')) {
+    return invalid(graph, 'Progress obligation actions are malformed');
+  }
+  const required = witness.obligation.actions as string[];
+  if (required.some(action => expectedActions.includes(action))) {
+    return invalid(graph, 'Progress terminal set contains an action required by the obligation');
+  }
+  if (witness.obligation.condition !== undefined
+    && (!Array.isArray(witness.obligation.condition)
+      || !witness.obligation.condition.every(action => typeof action === 'string')
+      || !(witness.obligation.condition as string[]).some(action => expectedActions.includes(action)))) {
+    return invalid(graph, 'Progress terminal set does not satisfy the obligation condition');
+  }
+  const covered = new Set(cycle.edges.map(edge => edge.id));
+  if (internal.some(edge => !covered.has(edge.id))) {
+    return invalid(graph, 'Progress closed walk does not cover every terminal-SCC transition');
+  }
+  if (cycle.edges.length ? witness.terminal.state !== undefined
+    : !isRecord(witness.terminal.state) || witness.terminal.state.id !== prefix.state
+      || witness.terminal.state.kind !== states.get(prefix.state)!.kind) {
+    return invalid(graph, 'Progress empty-cycle terminal-state marker is missing or incorrect');
+  }
+  if (shortestDistance(graph, members) !== prefix.edges.length) {
+    return invalid(graph, 'Progress witness prefix is not a shortest path to its terminal SCC');
+  }
+  return { ok: true, value: witness as unknown as ProgressWitness };
+}
+
+interface DiagnosticFailure {
+  readonly failure: string;
 }

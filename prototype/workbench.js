@@ -1053,8 +1053,8 @@
         const verdict = globalThis.LTSA.checkSafety(graph);
         analysis = { type: 'safety', verdict };
       } else if (state.checkKind === 'progress') {
-        const violations = globalThis.LTSA.checkProgress(graph, result.progress);
-        analysis = { type: 'progress', violations, declared: result.progress.length };
+        const verdict = globalThis.LTSA.checkProgress(result.model);
+        analysis = { type: 'progress', verdict, declared: result.progress.length };
       } else if (state.checkKind === 'livelock') {
         analysis = { type: 'livelock', witness: globalThis.LTSA.checkLivelock(graph) };
       } else {
@@ -1075,7 +1075,10 @@
 
   function firstWitness(analysis) {
     if (analysis.type === 'safety' && analysis.verdict.kind === 'violation') return { ...analysis.verdict.witness, title: analysis.verdict.failure };
-    if (analysis.type === 'progress' && analysis.violations.length) return analysis.violations[0];
+    if (analysis.type === 'progress') {
+      const obligation = analysis.verdict.obligations.find(item => item.kind === 'violation');
+      if (obligation) return obligation.witnesses[0];
+    }
     if (analysis.type === 'livelock' && analysis.witness) return analysis.witness;
     if (analysis.type === 'assertion' && analysis.verdict.kind === 'violation') return analysis.verdict;
     return null;
@@ -1124,16 +1127,20 @@
       return;
     }
     if (analysis.type === 'progress') {
-      const { violations, declared } = analysis;
-      if (!violations.length) {
-        refs.analysisBody.append(analysisResult('Progress satisfied', declared ? `All ${declared} declared progress properties hold under fair choice.` : 'No violations were found for the engine’s default per-action progress checks under fair choice.', 'safe'));
+      const { verdict, declared } = analysis;
+      if (verdict.kind === 'inconclusive') {
+        refs.analysisBody.append(analysisResult('Progress inconclusive', verdict.diagnostics.map(diagnostic => diagnostic.message).join(' '), 'warning'));
         return;
       }
-      refs.analysisBody.append(analysisResult(`${violations.length} progress violation${violations.length === 1 ? '' : 's'}`, declared ? 'Each witness avoids its required action set in a terminal fair cycle. The first witness is loaded below.' : 'No progress declarations were present, so the engine checked each alphabet action as a default property. The first witness is loaded below.', 'warning'));
+      const violations = verdict.obligations.flatMap(obligation => obligation.kind === 'violation' ? obligation.witnesses : []);
+      if (!violations.length) {
+        refs.analysisBody.append(analysisResult('Progress satisfied', declared ? `All ${declared} declared progress properties hold under fair choice.` : 'The aggregate whole-alphabet progress obligation holds under fair choice.', 'safe'));
+        return;
+      }
+      refs.analysisBody.append(analysisResult(`${violations.length} progress violation${violations.length === 1 ? '' : 's'}`, declared ? 'Each witness avoids its required action set in a terminal fair cycle. The first witness is loaded below.' : 'No progress declarations were present, so the engine checked one aggregate obligation containing the whole alphabet. The first witness is loaded below.', 'warning'));
       const list = h('div', 'walkthrough-steps');
       violations.slice(0, 12).forEach((violation, index) => {
-        const property = state.result.progress.find(item => item.name === violation.property);
-        const actions = property ? property.actions.join(', ') : violation.property;
+        const actions = violation.obligation.actions.join(', ') || 'the empty action set';
         const control = button(`Replay ${violation.property}`, () => loadWitness(violation), 'button button-small');
         control.title = `Prefix ${violation.prefix.length} steps; cycle ${violation.cycle.length} steps; avoids ${actions}`;
         list.append(control);
