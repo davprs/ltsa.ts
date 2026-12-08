@@ -12,6 +12,7 @@ import type {
   ActionAvoidanceWitness, AssertionFormula, AssertionProposition, AssertionWitness,
   InternalActionCycleWitness, ProgressWitness, SafetyWitness,
 } from './witness.js';
+import { DEFAULT_MAX_STATES, DEFAULT_MAX_STEPS, ResourceFailure, WorkBudget, validCancellation, validLimit } from './resources.js';
 
 export interface CheckOptions {
   /** Maximum number of graph transitions inspected. */
@@ -22,6 +23,16 @@ export interface CheckOptions {
 export interface CheckStatistics {
   readonly visitedStates: number;
   readonly searchSteps: number;
+}
+
+function optionsError(options: CheckOptions, maxStates?: unknown): string | undefined {
+  if (!validLimit(options.maxSteps)) return 'Check maxSteps must be a nonnegative safe integer';
+  if (maxStates !== undefined && !validLimit(maxStates)) return 'Check maxStates must be a nonnegative safe integer';
+  if (!validCancellation(options.shouldCancel)) return 'Check shouldCancel must be a function';
+}
+
+function resourceDiagnostic(error: ResourceFailure, operation: string, graph: string): Diagnostic {
+  return { code: error.code, severity: 'error', message: error.message, span: error.span, operation, graph };
 }
 
 interface CheckResultBase {
@@ -43,7 +54,7 @@ export type SafetyResult = CheckResultBase & (
 function inconclusive(graph: string | null, code: string, message: string, statistics: CheckStatistics): SafetyResult {
   return {
     kind: 'inconclusive', graph, statistics,
-    diagnostics: [{ code, severity: 'error', message, span: null, ...(graph ? { graph } : {}) }],
+    diagnostics: [{ code, severity: 'error', message, span: null, operation: 'checkSafety', ...(graph ? { graph } : {}) }],
   };
 }
 
@@ -52,10 +63,9 @@ export function checkSafety(document: unknown, options: CheckOptions = {}): Safe
   const valid = validateGraphDocument(document);
   if (!valid.ok) return { kind: 'inconclusive', graph: null, statistics, diagnostics: valid.diagnostics };
   const graph: Lts = valid.value;
-  const maxSteps = options.maxSteps ?? 500_000;
-  if (!Number.isSafeInteger(maxSteps) || maxSteps < 0) {
-    return inconclusive(graph.id, 'invalid-options', 'Safety maxSteps must be a nonnegative safe integer', statistics);
-  }
+  const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
+  const invalid = optionsError(options);
+  if (invalid) return inconclusive(graph.id, 'invalid-options', invalid, statistics);
   const states = new Map(graph.states.map(state => [state.id, state]));
   const outgoing = new Map<number, Transition[]>(graph.states.map(state => [state.id, []]));
   for (const edge of graph.transitions) outgoing.get(edge.from)!.push(edge);
@@ -77,6 +87,7 @@ export function checkSafety(document: unknown, options: CheckOptions = {}): Safe
       return { kind: 'violation', graph: graph.id, failure, state, witness, statistics };
     }
     for (const edge of outgoing.get(state)!) {
+      if (options.shouldCancel?.()) return inconclusive(graph.id, 'cancelled', 'Safety check was cancelled', statistics);
       if (statistics.searchSteps >= maxSteps) {
         return inconclusive(graph.id, 'search-limit', `Safety check exceeded the ${maxSteps}-step budget`, statistics);
       }
@@ -89,7 +100,7 @@ export function checkSafety(document: unknown, options: CheckOptions = {}): Safe
   return { kind: 'satisfied', graph: graph.id, statistics };
 }
 
-export interface ProgressCheckOptions {
+export interface ProgressCheckOptions extends CheckOptions {
   readonly graph?: Lts;
 }
 
@@ -128,7 +139,24 @@ export function checkProgress(model: CompiledModel, options: ProgressCheckOption
   const graph = valid.value;
   const properties = model.progress.length ? model.progress
     : [{ name: 'DEFAULT', actions: graph.alphabet, condition: undefined }];
-  const violations = findProgressViolations(graph, properties);
+  const invalid = optionsError(options);
+  if (invalid) {
+    return {
+      kind: 'inconclusive', graph: graph.id, statistics, obligations: [],
+      diagnostics: [{ code: 'invalid-options', severity: 'error', message: invalid, span: null, graph: graph.id, operation: 'checkProgress' }],
+    };
+  }
+  const control = new WorkBudget('Progress check', options.maxSteps ?? DEFAULT_MAX_STEPS, options.shouldCancel);
+  let violations: ReturnType<typeof findProgressViolations>;
+  try {
+    violations = findProgressViolations(graph, properties, control);
+  } catch (error) {
+    if (!(error instanceof ResourceFailure)) throw error;
+    return {
+      kind: 'inconclusive', graph: graph.id, statistics: control.statistics, obligations: [],
+      diagnostics: [resourceDiagnostic(error, 'checkProgress', graph.id)],
+    };
+  }
   const transitions = new Map(graph.transitions.map(edge => [`${edge.from}\0${edge.action}\0${edge.to}`, edge]));
   const project = (edges: readonly { from: number; action: string; to: number }[]) =>
     edges.map(edge => transitions.get(`${edge.from}\0${edge.action}\0${edge.to}`)!);
@@ -157,9 +185,11 @@ export function checkProgress(model: CompiledModel, options: ProgressCheckOption
   };
 }
 
-export interface AssertionCheckOptions {
+export interface AssertionCheckOptions extends CheckOptions {
   readonly graph?: Lts;
   readonly fairChoice?: boolean;
+  /** Maximum number of product-tableau states. */
+  readonly maxStates?: number;
 }
 
 interface AssertionResultBase extends CheckResultBase {
@@ -198,12 +228,13 @@ export function checkAssertion(model: CompiledModel, assertionName: string, opti
     nodes: assertion.nodes.map(node => ({ ...node })),
   };
   const base = { assertion: assertionName, assumptions: { fairChoice }, formula, propositions };
-  if (typeof fairChoice !== 'boolean') {
+  const invalid = typeof fairChoice !== 'boolean' ? 'Assertion fairChoice must be a boolean' : optionsError(options, options.maxStates);
+  if (invalid) {
     return {
       kind: 'inconclusive', ...base, graph: binding.original?.id ?? null,
       statistics: { visitedStates: 0, searchSteps: 0 },
       diagnostics: [{
-        code: 'invalid-options', severity: 'error', message: 'Assertion fairChoice must be a boolean',
+        code: 'invalid-options', severity: 'error', message: invalid,
         span: null, operation: 'checkAssertion',
       }],
     };
@@ -226,12 +257,24 @@ export function checkAssertion(model: CompiledModel, assertionName: string, opti
     };
   }
   const graph = valid.value;
-  const result = findAssertionCounterexample(graph, assertion, { fairChoice });
+  const control = new WorkBudget(`Assertion '${assertionName}'`, options.maxSteps ?? DEFAULT_MAX_STEPS, options.shouldCancel);
+  let result: ReturnType<typeof findAssertionCounterexample>;
+  try {
+    result = findAssertionCounterexample(graph, assertion, {
+      fairChoice, maxStates: options.maxStates ?? DEFAULT_MAX_STATES, control,
+    });
+  } catch (error) {
+    if (!(error instanceof ResourceFailure)) throw error;
+    return {
+      kind: 'inconclusive', ...base, graph: graph.id, statistics: control.statistics,
+      diagnostics: [resourceDiagnostic(error, 'checkAssertion', graph.id)],
+    };
+  }
   if (result.kind === 'inconclusive') {
     return {
       kind: 'inconclusive', ...base, graph: graph.id, statistics: result.statistics,
       diagnostics: [{
-        code: 'state-limit', severity: 'error', message: `Assertion '${assertionName}' exceeded the tableau state budget`,
+        code: 'state-limit', severity: 'error', message: `Assertion '${assertionName}' exceeded the ${options.maxStates ?? DEFAULT_MAX_STATES}-state tableau budget`,
         span: null, graph: graph.id, operation: 'checkAssertion',
       }],
     };
@@ -275,11 +318,7 @@ function projectWalk(graph: Lts, walk: CycleWitness): { prefix: Transition[]; cy
   return { prefix: project(walk.prefix), cycle: project(walk.cycle) };
 }
 
-function derivedStatistics(graph: Lts): CheckStatistics {
-  return { visitedStates: graph.states.length, searchSteps: graph.transitions.length };
-}
-
-export function inspectInternalActionCycle(document: unknown): InternalActionCycleResult {
+export function inspectInternalActionCycle(document: unknown, options: CheckOptions = {}): InternalActionCycleResult {
   const valid = validateGraphDocument(document);
   if (!valid.ok) {
     return {
@@ -288,10 +327,29 @@ export function inspectInternalActionCycle(document: unknown): InternalActionCyc
     };
   }
   const graph = valid.value;
-  const walk = findInternalActionCycle(graph);
+  const invalid = optionsError(options);
+  if (invalid) {
+    return {
+      kind: 'inconclusive', inspection: 'internal-action-cycle', graph: graph.id,
+      assumptions: { fairChoice: null }, statistics: { visitedStates: 0, searchSteps: 0 },
+      diagnostics: [{ code: 'invalid-options', severity: 'error', message: invalid, span: null, graph: graph.id, operation: 'inspectInternalActionCycle' }],
+    };
+  }
+  const control = new WorkBudget('Internal-action cycle inspection', options.maxSteps ?? DEFAULT_MAX_STEPS, options.shouldCancel);
+  let walk: CycleWitness | undefined;
+  try {
+    walk = findInternalActionCycle(graph, control);
+  } catch (error) {
+    if (!(error instanceof ResourceFailure)) throw error;
+    return {
+      kind: 'inconclusive', inspection: 'internal-action-cycle', graph: graph.id,
+      assumptions: { fairChoice: null }, statistics: control.statistics,
+      diagnostics: [resourceDiagnostic(error, 'inspectInternalActionCycle', graph.id)],
+    };
+  }
   const base = {
     inspection: 'internal-action-cycle' as const, graph: graph.id,
-    assumptions: { fairChoice: null }, statistics: derivedStatistics(graph),
+    assumptions: { fairChoice: null }, statistics: control.statistics,
   };
   if (!walk) return { kind: 'satisfied', ...base };
   const { prefix, cycle } = projectWalk(graph, walk);
@@ -304,7 +362,7 @@ export function inspectInternalActionCycle(document: unknown): InternalActionCyc
   return { kind: 'violation', ...base, witness };
 }
 
-export function inspectActionAvoidance(document: unknown, actions: readonly string[]): ActionAvoidanceResult {
+export function inspectActionAvoidance(document: unknown, actions: readonly string[], options: CheckOptions = {}): ActionAvoidanceResult {
   const valid = validateGraphDocument(document);
   if (!valid.ok) {
     return {
@@ -313,21 +371,34 @@ export function inspectActionAvoidance(document: unknown, actions: readonly stri
     };
   }
   const graph = valid.value;
-  if (!Array.isArray(actions) || actions.some(action => typeof action !== 'string' || !action)) {
+  const invalid = !Array.isArray(actions) || actions.some(action => typeof action !== 'string' || !action)
+    ? 'Avoided actions must be nonempty action-name strings' : optionsError(options);
+  if (invalid) {
     return {
       kind: 'inconclusive', inspection: 'action-avoidance', graph: graph.id, avoidedActions: [],
       assumptions: { fairChoice: null }, statistics: { visitedStates: 0, searchSteps: 0 },
       diagnostics: [{
-        code: 'invalid-options', severity: 'error', message: 'Avoided actions must be nonempty action-name strings',
-        span: null, graph: graph.id,
+        code: 'invalid-options', severity: 'error', message: invalid,
+        span: null, graph: graph.id, operation: 'inspectActionAvoidance',
       }],
     };
   }
   const avoidedActions = [...new Set(actions)].sort();
-  const walk = findActionAvoidance(graph, avoidedActions);
+  const control = new WorkBudget('Action-avoidance inspection', options.maxSteps ?? DEFAULT_MAX_STEPS, options.shouldCancel);
+  let walk: CycleWitness | undefined;
+  try {
+    walk = findActionAvoidance(graph, avoidedActions, control);
+  } catch (error) {
+    if (!(error instanceof ResourceFailure)) throw error;
+    return {
+      kind: 'inconclusive', inspection: 'action-avoidance', graph: graph.id, avoidedActions,
+      assumptions: { fairChoice: null }, statistics: control.statistics,
+      diagnostics: [resourceDiagnostic(error, 'inspectActionAvoidance', graph.id)],
+    };
+  }
   const base = {
     inspection: 'action-avoidance' as const, graph: graph.id, avoidedActions,
-    assumptions: { fairChoice: null }, statistics: derivedStatistics(graph),
+    assumptions: { fairChoice: null }, statistics: control.statistics,
   };
   if (!walk) return { kind: 'satisfied', ...base };
   const witness: ActionAvoidanceWitness = {

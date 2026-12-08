@@ -1,3 +1,5 @@
+import type { WorkBudget } from './resources.js';
+
 export interface Token {
   readonly text: string;
   readonly kind: 'identifier' | 'number' | 'quoted' | 'string' | 'symbol' | 'eof';
@@ -16,7 +18,7 @@ export class UnsupportedConstructError extends FspError {
   }
 }
 
-export function lex(source: string): Token[] {
+export function lex(source: string, control?: WorkBudget): Token[] {
   const pattern = /\s+|\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|"(?:[^"\\\r\n]|\\.)*"|'[A-Za-z_][\w]*|0[xX][a-fA-F\d]+|\d+|[A-Za-z_][\w]*|<->|->|\.\.|\|\||&&|==|!=|<=|>=|<<|>>|::|<>|\[\]|[()[\]{}.,;:=|+*/%\-!~<>&^\\@#?]/y;
   const tokens: Token[] = [];
   while (pattern.lastIndex < source.length) {
@@ -27,6 +29,7 @@ export function lex(source: string): Token[] {
       throw new FspError(`Unexpected character ${JSON.stringify(text)}`, { text, kind: 'symbol', offset });
     }
     const text = match[0];
+    control?.step({ offset, length: text.length });
     if (/^\s|^\/[/\*]/.test(text)) continue;
     const kind = /^\d/.test(text) ? 'number'
       : /^[A-Za-z_]/.test(text) ? 'identifier'
@@ -34,6 +37,7 @@ export function lex(source: string): Token[] {
       : text.startsWith('"') ? 'string' : 'symbol';
     tokens.push({ text, kind, offset });
   }
+  control?.checkCancellation({ offset: source.length, length: 0 });
   tokens.push({ text: '', kind: 'eof', offset: source.length });
   return tokens;
 }
@@ -162,8 +166,8 @@ const keywords = new Set([
 const flags = new Set(['compose', 'minimal', 'deterministic', 'property']);
 const formulaPrecedence = new Map([['<->', 1], ['->', 2], ['||', 3], ['&&', 4], ['U', 5], ['W', 5], ['R', 5]]);
 
-export function parse(source: string): Program {
-  return new Parser(lex(source)).program();
+export function parse(source: string, control?: WorkBudget): Program {
+  return new Parser(lex(source, control)).program();
 }
 
 class Parser {

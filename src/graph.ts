@@ -1,3 +1,5 @@
+import type { WorkBudget } from './resources.js';
+
 export const TAU = 'tau';
 
 export type StateKind = 'normal' | 'end' | 'error';
@@ -28,14 +30,16 @@ export function outgoing(lts: Lts): Transition[][] {
   return edges;
 }
 
-export function reachable(lts: Lts): Lts {
+export function reachable(lts: Lts, control?: WorkBudget): Lts {
   const edges = outgoing(lts);
   const oldIds = [lts.initial];
   const ids = new Map([[lts.initial, 0]]);
   const transitions: Transition[] = [];
   for (const from of oldIds) {
+    control?.visit();
     const seen = new Set<string>();
     for (const edge of edges[from]) {
+      control?.step();
       if (!ids.has(edge.to)) {
         ids.set(edge.to, oldIds.length);
         oldIds.push(edge.to);

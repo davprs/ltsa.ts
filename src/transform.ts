@@ -1,23 +1,24 @@
 import { outgoing, reachable, TAU } from './graph.js';
 import type { Lts, State, Transition } from './graph.js';
-
-export class GraphLimitError extends RangeError {}
+import { DEFAULT_MAX_STATES, WorkBudget } from './resources.js';
 
 /** Partition by mutually matching weak successors after closing over internal actions. */
-export function minimize(input: Lts): Lts {
-  return quotient(reachable(input));
+export function minimize(input: Lts, control = new WorkBudget('Minimization'), maxStates = DEFAULT_MAX_STATES): Lts {
+  return quotient(reachable(input, control), control, maxStates);
 }
 
-export function minimizeProcess(input: Lts): Lts {
-  return quotient(input);
+export function minimizeProcess(input: Lts, control = new WorkBudget('Minimization'), maxStates = DEFAULT_MAX_STATES): Lts {
+  return quotient(input, control, maxStates);
 }
 
-function closures(graph: Lts, edges: readonly Transition[][]): number[][] {
+function closures(graph: Lts, edges: readonly Transition[][], control: WorkBudget): number[][] {
   return graph.states.map(({ id }) => {
+    control.visit();
     const queue = [id];
     const added = new Set(queue);
     for (const state of queue) {
       for (const edge of edges[state]) {
+        control.step();
         if (edge.action !== TAU || added.has(edge.to)) continue;
         added.add(edge.to);
         queue.push(edge.to);
@@ -27,10 +28,11 @@ function closures(graph: Lts, edges: readonly Transition[][]): number[][] {
   });
 }
 
-function quotient(graph: Lts): Lts {
+function quotient(graph: Lts, control: WorkBudget, maxStates: number): Lts {
+  control.checkCancellation();
   const edges = outgoing(graph);
   const hasTau = graph.transitions.some(edge => edge.action === TAU);
-  const closure = hasTau ? closures(graph, edges) : undefined;
+  const closure = hasTau ? closures(graph, edges, control) : undefined;
   const endMarker = '\0END';
   const observed = closure ? closure.map((states, from) => {
     const steps: Transition[] = [];
@@ -38,6 +40,7 @@ function quotient(graph: Lts): Lts {
       steps.push({ from, action: TAU, to: state });
       if (graph.states[state].kind === 'end') steps.push({ from, action: endMarker, to: state });
       for (const edge of edges[state]) {
+        control.step();
         if (edge.action === TAU) continue;
         for (const to of closure[edge.to]) steps.push({ from, action: edge.action, to });
       }
@@ -47,10 +50,16 @@ function quotient(graph: Lts): Lts {
   let classes: number[] = graph.states.map(({ kind }) => kind === 'error' ? 2 : kind === 'end' ? 1 : 0);
   let count = new Set(classes).size;
   while (true) {
+    control.checkCancellation();
     const groups = new Map<string, number>();
     classes = classes.map((previous, state) => {
-      const steps = [...new Set(observed[state].map(edge => JSON.stringify([edge.action, classes[edge.to]])))].sort();
-      const signature = JSON.stringify([previous, steps]);
+      control.visit();
+      const signatures = new Set<string>();
+      for (const edge of observed[state]) {
+        control.step();
+        signatures.add(JSON.stringify([edge.action, classes[edge.to]]));
+      }
+      const signature = JSON.stringify([previous, [...signatures].sort()]);
       const found = groups.get(signature);
       if (found !== undefined) return found;
       groups.set(signature, groups.size);
@@ -59,24 +68,29 @@ function quotient(graph: Lts): Lts {
     if (count === groups.size) break;
     count = groups.size;
   }
+  control.ensureStates(count, maxStates, `Minimization exceeds the ${maxStates}-state limit`);
   const states: State[] = Array.from({ length: count }, (_, id) => ({ id, kind: 'normal' }));
   for (const state of graph.states) {
     if (state.kind !== 'normal') states[classes[state.id]] = { id: classes[state.id], kind: state.kind };
   }
   const transitions = graph.transitions.flatMap(edge => {
+    control.step();
     const from = classes[edge.from];
     const to = classes[edge.to];
     return from === to && edge.action === TAU ? [] : [{ from, action: edge.action, to }];
   });
-  return reachable({ ...graph, states, transitions, initial: classes[graph.initial] });
+  return reachable({ ...graph, states, transitions, initial: classes[graph.initial] }, control);
 }
 
 /** Subset construction over visible actions, with internal actions treated as epsilon. */
-export function determinize(input: Lts): Lts {
-  const graph = reachable(input);
+export function determinize(input: Lts, control = new WorkBudget('Determinization'), maxStates = DEFAULT_MAX_STATES): Lts {
+  const graph = reachable(input, control);
   const edges = outgoing(graph);
-  if (edges.every(steps => !steps.some(edge => edge.action === TAU) && new Set(steps.map(edge => edge.action)).size === steps.length)) return graph;
-  const closure = closures(graph, edges);
+  if (edges.every(steps => !steps.some(edge => edge.action === TAU) && new Set(steps.map(edge => edge.action)).size === steps.length)) {
+    control.ensureStates(graph.states.length, maxStates, `Determinization exceeds the ${maxStates}-state limit`);
+    return graph;
+  }
+  const closure = closures(graph, edges, control);
   const subsets: number[][] = [];
   const states: State[] = [];
   const transitions: Transition[] = [];
@@ -88,7 +102,8 @@ export function determinize(input: Lts): Lts {
     const key = kind === 'error' ? 'error' : group.join(',');
     const present = ids.get(key);
     if (present !== undefined) return present;
-    if (states.length >= 500_000) throw new GraphLimitError('Determinization exceeds the state limit');
+    control.ensureStates(states.length + 1, maxStates, `Determinization exceeds the ${maxStates}-state limit`);
+    control.visit();
     const id = states.length;
     ids.set(key, id);
     subsets.push(group);
@@ -97,10 +112,12 @@ export function determinize(input: Lts): Lts {
   }
   register([graph.initial]);
   for (const [from, group] of subsets.entries()) {
+    control.visit();
     if (states[from].kind === 'error') continue;
     const actions = new Map<string, Set<number>>();
     for (const state of group) {
       for (const edge of edges[state]) {
+        control.step();
         if (edge.action === TAU) continue;
         const targets = actions.get(edge.action) ?? new Set<number>();
         targets.add(edge.to);
@@ -109,5 +126,5 @@ export function determinize(input: Lts): Lts {
     }
     for (const [action, targets] of actions) transitions.push({ from, action, to: register(targets) });
   }
-  return quotient({ ...graph, states, transitions });
+  return quotient({ ...graph, states, transitions }, control, maxStates);
 }

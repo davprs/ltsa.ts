@@ -5,12 +5,13 @@ import type { Lts, State, StateKind, Transition } from './graph.js';
 import { FspError } from './syntax.js';
 import type { AlphabetModifiers, Call, CompositeExpr, Definition, Program, Relabel, StateExpr, Token, Value } from './syntax.js';
 import type { Diagnostic } from './diagnostics.js';
-import { determinize, GraphLimitError, minimize, minimizeProcess } from './transform.js';
+import { determinize, minimize, minimizeProcess } from './transform.js';
 import type { ProgressProperty } from './checks.js';
 import { bindAssertions } from './ltl.js';
+import { DEFAULT_MAX_STATES, WorkBudget } from './resources.js';
 
-const graphLimit = 500_000;
 const emptyEnv: Environment = new Map();
+const span = (token: Token) => ({ offset: token.offset, length: token.text.length });
 
 function matches(action: string, prefix: string): boolean {
   return action === prefix || action.startsWith(`${prefix}.`);
@@ -40,18 +41,36 @@ export class Compiler {
   private readonly expressions: Expressions;
   private readonly instances = new Map<string, readonly Lts[]>();
   private readonly compiling = new Set<string>();
+  private maxStates: number;
 
-  constructor(private readonly program: Program) {
+  constructor(
+    private readonly program: Program,
+    private readonly control = new WorkBudget('Compilation'),
+    private readonly componentMaxStates = DEFAULT_MAX_STATES,
+    private readonly compositionMaxStates = DEFAULT_MAX_STATES,
+  ) {
+    this.maxStates = componentMaxStates;
     this.expressions = new Expressions(program);
   }
 
   components(target: string): readonly Lts[] {
+    this.maxStates = this.componentMaxStates;
+    this.control.checkCancellation();
     return this.instance(this.program.definitions.get(target)!);
   }
 
   compose(target: string, graphs: readonly Lts[]): Lts {
+    this.maxStates = this.compositionMaxStates;
+    this.control.checkCancellation();
     const definition = this.program.definitions.get(target)!;
-    return graphs.length === 1 ? { ...graphs[0], name: target } : this.product(target, graphs, definition.name);
+    if (graphs.length === 1) {
+      this.control.ensureStates(
+        graphs[0].states.length, this.compositionMaxStates,
+        `Composition exceeds the ${this.compositionMaxStates}-state limit`, span(definition.name),
+      );
+      return { ...graphs[0], name: target };
+    }
+    return this.product(target, graphs, definition.name);
   }
 
   compile(target: string): Lts {
@@ -60,15 +79,18 @@ export class Compiler {
 
   progress(): ProgressProperty[] {
     return [...this.program.progress.values()].flatMap(property =>
-      Array.from(this.expressions.iterate(property.domains, emptyEnv), ({ text, env }) => ({
-        name: text ? `${property.name.text}.${text}` : property.name.text,
-        actions: this.actions(property.actions, env),
-        condition: property.condition && this.actions(property.condition, env),
-      })));
+      Array.from(this.expressions.iterate(property.domains, emptyEnv), ({ text, env }) => {
+        this.control.step(span(property.name));
+        return {
+          name: text ? `${property.name.text}.${text}` : property.name.text,
+          actions: this.actions(property.actions, env),
+          condition: property.condition && this.actions(property.condition, env),
+        };
+      }));
   }
 
   assertions() {
-    return bindAssertions(this.program, this.expressions);
+    return bindAssertions(this.program, this.expressions, this.control);
   }
 
   private instance(definition: Definition, args?: readonly Value[]): readonly Lts[] {
@@ -76,6 +98,7 @@ export class Compiler {
     const key = JSON.stringify([name.text, args]);
     const cached = this.instances.get(key);
     if (cached) return cached;
+    this.control.step(span(name));
     if (args && args.length !== parameters.length) throw new FspError(`Expected ${parameters.length} arguments to '${name.text}'`, name);
     if (this.compiling.has(key) || this.compiling.size >= 256) {
       throw new FspError(`Unbounded recursive instantiation of '${name.text}'`, name);
@@ -131,24 +154,25 @@ export class Compiler {
       if (['STOP', 'END', 'ERROR'].includes(state.name.text)) throw new FspError('Reserved state name', state.name);
       const entries = state.indices ? expressions.labels(state.indices, params) : [{ text: '', env: params }];
       for (const { text, env } of entries) {
+        this.control.step(span(state.name));
         const key = text ? `${state.name.text}.${text}` : state.name.text;
         if (explicit.has(key)) throw new FspError(`Duplicate state '${key}'`, state.name);
-        if (explicit.size >= graphLimit) throw new FspError('State definition exceeds the expansion limit', state.name);
+        this.control.ensureStates(explicit.size + 1, this.maxStates, `State definition exceeds the ${this.maxStates}-state expansion limit`, span(state.name));
         explicit.set(key, { env, expression: state.expression, accepting: state.accepting ? `@${name}` : undefined });
       }
     }
 
-    function register(destination: Destination): number {
+    const register = (destination: Destination): number => {
       const existing = ids.get(destination.key);
       if (existing !== undefined) return existing;
-      if (states.length >= graphLimit) throw new FspError('Process exceeds the state limit', definition.name);
+      this.control.ensureStates(states.length + 1, this.maxStates, `Process exceeds the ${this.maxStates}-state limit`, span(definition.name));
       const id = states.length;
       ids.set(destination.key, id);
       pending.push(destination);
       const kind: StateKind = destination.kind === 'error' || destination.kind === 'end' ? destination.kind : 'normal';
       states.push({ id, kind });
       return id;
-    }
+    };
 
     const resolved = (key: string, token: Token): Destination => {
       if (key === 'STOP') return stop;
@@ -224,8 +248,10 @@ export class Compiler {
     // An LTSA alphabet includes actions from declared states even when they are unreachable.
     for (const key of explicit.keys()) register(resolved(key, definition.name));
     for (const state of pending) {
+      this.control.checkCancellation(span(definition.name));
       const from = ids.get(state.key)!;
       const add = (action: string, next: Destination) => {
+        this.control.step(span(definition.name));
         if (action !== TAU) alphabet.add(action);
         transitions.push({ from, action, to: register(next) });
       };
@@ -247,7 +273,12 @@ export class Compiler {
   }
 
   private actions(label: Parameters<Expressions['labels']>[0], env: Environment): string[] {
-    return [...new Set(Array.from(this.expressions.labels(label, env), ({ text }) => text))];
+    const actions = new Set<string>();
+    for (const { text } of this.expressions.labels(label, env)) {
+      this.control.step();
+      actions.add(text);
+    }
+    return [...actions];
   }
 
   private relabelRules(rules: readonly Relabel[], env: Environment, result = new Map<string, Set<string>>()): Map<string, Set<string>> {
@@ -288,17 +319,15 @@ export class Compiler {
       const selected = this.actions(labels, env);
       graph = changeActions(graph, action => selected.some(label => matches(action, label)) === expose ? [action] : [TAU]);
     }
-    return reachable(graph);
+    return reachable(graph, this.control);
   }
 
   private applyFlags(graph: Lts, definition: Definition): Lts {
     const compound = definition.kind === 'composite';
-    try {
-      if (definition.flags.has('deterministic') || compound && definition.flags.has('property')) graph = determinize(graph);
-      else if (definition.flags.has('minimal')) graph = compound ? minimize(graph) : minimizeProcess(graph);
-    } catch (error) {
-      if (!(error instanceof GraphLimitError)) throw error;
-      throw new FspError(error.message, definition.name);
+    if (definition.flags.has('deterministic') || compound && definition.flags.has('property')) {
+      graph = determinize(graph, this.control, this.maxStates);
+    } else if (definition.flags.has('minimal')) {
+      graph = compound ? minimize(graph, this.control, this.maxStates) : minimizeProcess(graph, this.control, this.maxStates);
     }
     if (definition.flags.has('property')) {
       const transitions = [...graph.transitions];
@@ -330,8 +359,9 @@ export class Compiler {
     if (expression.kind === 'forall') {
       const graphs: Lts[] = [];
       for (const binding of this.expressions.iterate(expression.domains, env)) {
+        this.control.step(span(expression.domains[0].token));
         graphs.push(...this.composite(expression.body, binding.env));
-        if (graphs.length > graphLimit) throw new FspError('Composition exceeds the process limit', expression.domains[0].token);
+        this.control.ensureStates(graphs.length, this.maxStates, `Composition exceeds the ${this.maxStates}-process limit`, span(expression.domains[0].token));
       }
       return graphs;
     }
@@ -356,7 +386,7 @@ export class Compiler {
         }));
         if (collision) graphs = [this.product(expression.name.text, graphs, expression.name)];
       }
-      graphs = graphs.map(graph => reachable(changeActions(graph, change)));
+      graphs = graphs.map(graph => reachable(changeActions(graph, change), this.control));
     }
     return graphs;
   }
@@ -388,13 +418,17 @@ export class Compiler {
     const terminatingAlphabet = new Set(graphs.flatMap((graph, index) => terminates[index] ? graph.alphabet : []));
     const canTerminate = terminates.some(Boolean) && graphs.every((graph, index) =>
       terminates[index] || graph.alphabet.every(action => terminatingAlphabet.has(action)));
+    const add = (from: number, action: string, to: number) => {
+      this.control.step(span(marker));
+      transitions.push({ from, action, to });
+    };
     const register = (tuple: number[]): number => {
       const kind = tuple.some((id, index) => graphs[index].states[id].kind === 'error') ? 'error'
         : canTerminate && tuple.every((id, index) => !terminates[index] || graphs[index].states[id].kind === 'end') ? 'end' : 'normal';
       const key = kind === 'error' ? 'error' : tuple.join(',');
       const present = ids.get(key);
       if (present !== undefined) return present;
-      if (states.length >= graphLimit) throw new FspError('Composition exceeds the state limit', marker);
+      this.control.ensureStates(states.length + 1, this.maxStates, `Composition exceeds the ${this.maxStates}-state limit`, span(marker));
       const id = states.length;
       tuples.push(tuple);
       states.push({ id, kind });
@@ -403,6 +437,7 @@ export class Compiler {
     };
     register(graphs.map(graph => graph.initial));
     for (const [from, tuple] of tuples.entries()) {
+      this.control.checkCancellation(span(marker));
       if (states[from].kind === 'error') continue;
       const active = tuple.map((state, index) => edges[index][state]);
       const candidates = new Set(active.flatMap(actions => [...actions.keys()]));
@@ -417,7 +452,7 @@ export class Compiler {
             for (const to of local.get(TAU) ?? []) {
               const next = [...tuple];
               next[index] = to;
-              transitions.push({ from, action, to: register(next) });
+              add(from, action, register(next));
             }
           }
         } else {
@@ -425,7 +460,7 @@ export class Compiler {
           const next = [...tuple];
           const combine = (offset: number) => {
             if (offset === members.length) {
-              transitions.push({ from, action, to: register([...next]) });
+              add(from, action, register([...next]));
               return;
             }
             const index = members[offset];
@@ -441,6 +476,6 @@ export class Compiler {
     const end = states.find(state => state.kind === 'end')?.id;
     const merged = end === undefined || !states.some(state => state.kind === 'end' && state.id !== end) ? transitions
       : transitions.map(edge => states[edge.to].kind === 'end' ? { ...edge, to: end } : edge);
-    return reachable({ name, initial: 0, alphabet, states, transitions: merged });
+    return reachable({ name, initial: 0, alphabet, states, transitions: merged }, this.control);
   }
 }

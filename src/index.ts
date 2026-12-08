@@ -1,13 +1,14 @@
 import { Compiler } from './compiler.js';
-import type { ProgressProperty } from './checks.js';
-import type { Assertion } from './ltl.js';
 import type { Diagnostic, OperationResult } from './diagnostics.js';
 import { createGraphDocument, validateGraphDocument } from './graph-document.js';
 import type { Lts } from './graph-document.js';
 import { bindCompiledModel } from './model.js';
 import type { CompiledModel, CompositionOutcome } from './model.js';
 import { FspError, parse, UnsupportedConstructError } from './syntax.js';
-import { determinize as determinizeGraph, GraphLimitError, minimize as minimizeGraph } from './transform.js';
+import { determinize as determinizeGraph, minimize as minimizeGraph } from './transform.js';
+import {
+  DEFAULT_MAX_STATES, DEFAULT_MAX_STEPS, ResourceFailure, WorkBudget, validCancellation, validLimit,
+} from './resources.js';
 
 export type { Diagnostic, DiagnosticSeverity, OperationResult, SourceSpan } from './diagnostics.js';
 export { exportAUT, exportDOT } from './graph-export.js';
@@ -33,34 +34,69 @@ export type {
   AnimationAlternative, AnimationOverlay, AnimationSession, AnimationSnapshot, AnimationStep,
 } from './animation.js';
 
-function transformationFailure(operation: string, graph: Lts, error: GraphLimitError): OperationResult<never> {
+export interface TransformOptions {
+  /** Maximum number of generated subset/quotient states. */
+  readonly maxStates?: number;
+  /** Maximum deterministic transformation work units. */
+  readonly maxSteps?: number;
+  readonly shouldCancel?: () => boolean;
+}
+
+function transformationFailure(operation: string, graph: Lts, error: ResourceFailure): OperationResult<never> {
   return {
     ok: false,
     diagnostics: [{
-      code: 'state-limit', severity: 'error', message: error.message, span: null,
+      code: error.code, severity: 'error', message: error.message, span: error.span,
       operation, graph: graph.id,
     }],
   };
 }
 
-export function minimize(graph: Lts): OperationResult<Lts> {
+function transformationBudget(operation: string, graph: Lts, options: TransformOptions): OperationResult<WorkBudget> {
+  const invalid = !validLimit(options.maxStates) ? 'Transformation maxStates must be a nonnegative safe integer'
+    : !validLimit(options.maxSteps) ? 'Transformation maxSteps must be a nonnegative safe integer'
+      : !validCancellation(options.shouldCancel) ? 'Transformation shouldCancel must be a function' : undefined;
+  if (invalid) {
+    return {
+      ok: false,
+      diagnostics: [{ code: 'invalid-options', severity: 'error', message: invalid, span: null, operation, graph: graph.id }],
+    };
+  }
+  return { ok: true, value: new WorkBudget(operation, options.maxSteps ?? DEFAULT_MAX_STEPS, options.shouldCancel) };
+}
+
+export function minimize(graph: Lts, options: TransformOptions = {}): OperationResult<Lts> {
   const valid = validateGraphDocument(graph);
   if (!valid.ok) return valid;
+  const budget = transformationBudget('Minimization', graph, options);
+  if (!budget.ok) return budget;
   try {
-    return { ok: true, value: createGraphDocument(minimizeGraph(graph), { kind: 'minimized', source: graph.id }) };
+    return {
+      ok: true,
+      value: createGraphDocument(minimizeGraph(graph, budget.value, options.maxStates ?? DEFAULT_MAX_STATES), {
+        kind: 'minimized', source: graph.id,
+      }),
+    };
   } catch (error) {
-    if (error instanceof GraphLimitError) return transformationFailure('minimize', graph, error);
+    if (error instanceof ResourceFailure) return transformationFailure('minimize', graph, error);
     throw error;
   }
 }
 
-export function determinize(graph: Lts): OperationResult<Lts> {
+export function determinize(graph: Lts, options: TransformOptions = {}): OperationResult<Lts> {
   const valid = validateGraphDocument(graph);
   if (!valid.ok) return valid;
+  const budget = transformationBudget('Determinization', graph, options);
+  if (!budget.ok) return budget;
   try {
-    return { ok: true, value: createGraphDocument(determinizeGraph(graph), { kind: 'determinized', source: graph.id }) };
+    return {
+      ok: true,
+      value: createGraphDocument(determinizeGraph(graph, budget.value, options.maxStates ?? DEFAULT_MAX_STATES), {
+        kind: 'determinized', source: graph.id,
+      }),
+    };
   } catch (error) {
-    if (error instanceof GraphLimitError) return transformationFailure('determinize', graph, error);
+    if (error instanceof ResourceFailure) return transformationFailure('determinize', graph, error);
     throw error;
   }
 }
@@ -68,6 +104,13 @@ export function determinize(graph: Lts): OperationResult<Lts> {
 export interface CompileOptions {
   /** Retain component LTSs without attempting exhaustive composition. */
   readonly componentOnly?: boolean;
+  /** Maximum states in each required component or intermediate component composition. */
+  readonly maxComponentStates?: number;
+  /** Maximum states in the final composed graph. */
+  readonly maxCompositionStates?: number;
+  /** Maximum deterministic parsing, expansion, and composition work units. */
+  readonly maxSteps?: number;
+  readonly shouldCancel?: () => boolean;
 }
 
 export type CompileResult =
@@ -76,18 +119,34 @@ export type CompileResult =
     readonly model: CompiledModel;
     readonly lts?: Lts;
     readonly composition: CompositionOutcome;
-    readonly targets: readonly string[];
     readonly warnings: readonly Diagnostic[];
-    readonly progress: readonly ProgressProperty[];
-    readonly assertions: Readonly<Record<string, Assertion>>;
   }
   | { readonly ok: false; readonly diagnostics: readonly Diagnostic[] };
 
+function compilationDiagnostic(error: ResourceFailure, target?: string): Diagnostic {
+  return {
+    code: error.code, severity: 'error', message: error.message, span: error.span,
+    operation: 'compile', ...(target ? { target } : {}),
+  };
+}
+
 export function compile(source: string, target?: string, options: CompileOptions = {}): CompileResult {
+  let selected: string | undefined;
+  const invalid = typeof source !== 'string' ? 'Compilation source must be a string'
+    : target !== undefined && typeof target !== 'string' ? 'Compilation target must be a string'
+      : typeof options.componentOnly !== 'boolean' && options.componentOnly !== undefined ? 'Compilation componentOnly must be a boolean'
+        : !validLimit(options.maxComponentStates) ? 'Compilation maxComponentStates must be a nonnegative safe integer'
+          : !validLimit(options.maxCompositionStates) ? 'Compilation maxCompositionStates must be a nonnegative safe integer'
+            : !validLimit(options.maxSteps) ? 'Compilation maxSteps must be a nonnegative safe integer'
+              : !validCancellation(options.shouldCancel) ? 'Compilation shouldCancel must be a function' : undefined;
+  if (invalid) {
+    return { ok: false, diagnostics: [{ code: 'invalid-options', severity: 'error', message: invalid, span: null, operation: 'compile' }] };
+  }
+  const control = new WorkBudget('Compilation', options.maxSteps ?? DEFAULT_MAX_STEPS, options.shouldCancel);
   try {
-    const program = parse(source);
+    const program = parse(source, control);
     const targets = [...program.definitions.keys()];
-    const selected = target ?? [...program.definitions.values()].find(definition => definition.kind === 'composite')?.name.text ?? targets[0];
+    selected = target ?? [...program.definitions.values()].find(definition => definition.kind === 'composite')?.name.text ?? targets[0];
     if (selected === undefined || !program.definitions.has(selected)) {
       return {
         ok: false,
@@ -99,29 +158,41 @@ export function compile(source: string, target?: string, options: CompileOptions
         }],
       };
     }
-    const compiler = new Compiler(program);
-    const components = compiler.components(selected).map(component =>
-      createGraphDocument(component, { kind: 'original', target: selected }));
-    const lts = options.componentOnly ? undefined
-      : createGraphDocument(compiler.compose(selected, compiler.components(selected)), { kind: 'original', target: selected });
+    const compiler = new Compiler(
+      program, control, options.maxComponentStates ?? DEFAULT_MAX_STATES, options.maxCompositionStates ?? DEFAULT_MAX_STATES,
+    );
+    const rawComponents = compiler.components(selected);
     const progress = compiler.progress();
     const assertions = compiler.assertions();
+    const components = rawComponents.map(component => createGraphDocument(component, { kind: 'original', target: selected! }));
     const model: CompiledModel = {
       source, target: selected, targets, warnings: compiler.warnings, components, progress,
       assertions: Object.keys(assertions).map(name => ({ name })),
     };
+    let lts: Lts | undefined;
+    let composition: CompositionOutcome = { kind: 'component-only' };
+    if (!options.componentOnly) {
+      try {
+        const composed = compiler.compose(selected, rawComponents);
+        lts = createGraphDocument(composed, { kind: 'original', target: selected });
+        composition = { kind: 'completed' };
+      } catch (error) {
+        if (!(error instanceof ResourceFailure)) throw error;
+        composition = { kind: 'inconclusive', diagnostics: [compilationDiagnostic(error, selected)] };
+      }
+    }
     bindCompiledModel(model, { assertions, original: lts });
     return {
       ok: true,
       model,
       ...(lts ? { lts } : {}),
-      composition: options.componentOnly ? { kind: 'component-only' } : { kind: 'completed' },
-      targets,
+      composition,
       warnings: compiler.warnings,
-      progress,
-      assertions,
     };
   } catch (error) {
+    if (error instanceof ResourceFailure) {
+      return { ok: false, diagnostics: [compilationDiagnostic(error, selected ?? target)] };
+    }
     if (!(error instanceof FspError)) throw error;
     return {
       ok: false,

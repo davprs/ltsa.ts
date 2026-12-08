@@ -199,6 +199,44 @@ test('derived inspection witnesses record limited claims and validate independen
   assert.equal(session.loadWitness(avoidance.witness).ok, true);
 });
 
+test('all check families honor deterministic limits and cooperative cancellation', () => {
+  const compiled = LTSA.compile(`
+    P = (a -> Q | a -> R), Q = (b -> Q), R = (b -> STOP).
+    progress B = {b}
+    assert A = <>a
+  `);
+  const internal = LTSA.compile('P = (spin -> P | leave -> END) \\ {spin}.');
+  const limited = [
+    LTSA.checkSafety(compiled.lts, { maxSteps: 0 }),
+    LTSA.checkProgress(compiled.model, { maxSteps: 0 }),
+    LTSA.checkAssertion(compiled.model, 'A', { maxSteps: 0 }),
+    LTSA.inspectInternalActionCycle(internal.lts, { maxSteps: 0 }),
+    LTSA.inspectActionAvoidance(compiled.lts, ['a'], { maxSteps: 0 }),
+  ];
+  for (const result of limited) {
+    assert.equal(result.kind, 'inconclusive', JSON.stringify(result));
+    assert.ok([compiled.lts.id, internal.lts.id].includes(result.graph));
+    assert.equal(result.diagnostics[0].code, 'search-limit');
+  }
+  const cancelled = [
+    LTSA.checkSafety(compiled.lts, { shouldCancel: () => true }),
+    LTSA.checkProgress(compiled.model, { shouldCancel: () => true }),
+    LTSA.checkAssertion(compiled.model, 'A', { shouldCancel: () => true }),
+    LTSA.inspectInternalActionCycle(internal.lts, { shouldCancel: () => true }),
+    LTSA.inspectActionAvoidance(compiled.lts, ['a'], { shouldCancel: () => true }),
+  ];
+  for (const result of cancelled) {
+    assert.equal(result.kind, 'inconclusive', JSON.stringify(result));
+    assert.equal(result.diagnostics[0].code, 'cancelled');
+  }
+  const states = LTSA.checkAssertion(compiled.model, 'A', { maxStates: 0 });
+  assert.equal(states.kind, 'inconclusive');
+  assert.equal(states.diagnostics[0].code, 'state-limit');
+  const tautology = LTSA.compile('P = STOP.\nassert TAUTOLOGY = TRUE');
+  assert.equal(LTSA.checkAssertion(tautology.model, 'TAUTOLOGY', { maxStates: 0 }).diagnostics[0].code, 'state-limit');
+  assert.equal(LTSA.checkProgress(compiled.model, { maxSteps: -1 }).diagnostics[0].code, 'invalid-options');
+});
+
 test('component-only compilation returns a reusable source-bound model without a composed graph', () => {
   const source = `
     A = (ready -> work -> A).
@@ -208,6 +246,7 @@ test('component-only compilation returns a reusable source-bound model without a
   const result = LTSA.compile(source, 'SYSTEM', { componentOnly: true });
   assert.equal(result.ok, true, JSON.stringify(result));
   assert.equal(result.lts, undefined);
+  assert.deepEqual(Object.keys(result).sort(), ['composition', 'model', 'ok', 'warnings']);
   assert.deepEqual(result.composition, { kind: 'component-only' });
   assert.equal(result.model.source, source);
   assert.equal(result.model.target, 'SYSTEM');
@@ -217,6 +256,46 @@ test('component-only compilation returns a reusable source-bound model without a
   assert.deepEqual(result.model.progress, []);
   assert.deepEqual(result.model.assertions, []);
   assert.equal(result.model.warnings, result.warnings);
+});
+
+test('compilation limits and cancellation distinguish required components from final composition', () => {
+  const source = `
+    P = (a -> P | x -> STOP).
+    Q = (b -> Q | y -> STOP).
+    ||S = (P || Q).
+  `;
+  const components = LTSA.compile(source, 'S', { componentOnly: true });
+  const limited = LTSA.compile(source, 'S', { maxCompositionStates: 3 });
+  assert.equal(limited.ok, true, JSON.stringify(limited));
+  assert.equal(limited.lts, undefined);
+  assert.equal(limited.composition.kind, 'inconclusive');
+  assert.equal(limited.composition.diagnostics[0].code, 'state-limit');
+  assert.equal(limited.composition.diagnostics[0].operation, 'compile');
+  assert.equal(limited.composition.diagnostics[0].target, 'S');
+  assert.deepEqual(limited.model.components, components.model.components);
+  const animation = LTSA.createAnimationSession(limited.model);
+  assert.equal(animation.ok, true);
+  assert.ok(animation.value.eligibleAlternatives().length > 0);
+  assert.equal(LTSA.checkProgress(limited.model).diagnostics[0].code, 'graph-unavailable');
+
+  const componentFailure = LTSA.compile(source, 'S', { maxComponentStates: 1 });
+  assert.equal(componentFailure.ok, false);
+  assert.deepEqual(Object.keys(componentFailure).sort(), ['diagnostics', 'ok']);
+  assert.equal(componentFailure.diagnostics[0].code, 'state-limit');
+  const workFailure = LTSA.compile(source, 'S', { maxSteps: 0 });
+  assert.equal(workFailure.ok, false);
+  assert.equal(workFailure.diagnostics[0].code, 'search-limit');
+  const cancelled = LTSA.compile(source, 'S', { shouldCancel: () => true });
+  assert.equal(cancelled.ok, false);
+  assert.equal(cancelled.diagnostics[0].code, 'cancelled');
+
+  let calls = 0;
+  const cancelledComposition = LTSA.compile(source, 'S', { shouldCancel: () => ++calls > 86 });
+  assert.equal(cancelledComposition.ok, true, JSON.stringify(cancelledComposition));
+  assert.equal(cancelledComposition.composition.kind, 'inconclusive');
+  assert.equal(cancelledComposition.composition.diagnostics[0].code, 'cancelled');
+  assert.deepEqual(cancelledComposition.model.components, components.model.components);
+  assert.equal(LTSA.compile(source, 'S', { maxSteps: -1 }).diagnostics[0].code, 'invalid-options');
 });
 
 test('traversal sessions expose identity-specific alternatives and branch without mutating graphs', () => {
@@ -430,6 +509,25 @@ test('graph operations reject invalid documents before producing output', () => 
     assert.equal(result.diagnostics[0].code, 'invalid-graph', operation.name);
     assert.equal('value' in result, false, operation.name);
   }
+});
+
+test('transformation cancellation and limits are structured and atomic', () => {
+  const compiled = LTSA.compile('P = (a -> Q | a -> R), Q = (b -> Q), R = (b -> STOP).');
+  const before = JSON.stringify(compiled.lts);
+  const limitedWork = LTSA.minimize(compiled.lts, { maxSteps: 0 });
+  assert.equal(limitedWork.ok, false);
+  assert.equal(limitedWork.diagnostics[0].code, 'search-limit');
+  assert.equal(limitedWork.diagnostics[0].operation, 'minimize');
+  const limitedStates = LTSA.determinize(compiled.lts, { maxStates: 0 });
+  assert.equal(limitedStates.ok, false);
+  assert.equal(limitedStates.diagnostics[0].code, 'state-limit');
+  const deterministic = LTSA.compile('P = (go -> P).');
+  assert.equal(LTSA.determinize(deterministic.lts, { maxStates: 0 }).diagnostics[0].code, 'state-limit');
+  const cancelled = LTSA.minimize(compiled.lts, { shouldCancel: () => true });
+  assert.equal(cancelled.ok, false);
+  assert.equal(cancelled.diagnostics[0].code, 'cancelled');
+  assert.equal(LTSA.minimize(compiled.lts, { maxStates: -1 }).diagnostics[0].code, 'invalid-options');
+  assert.equal(JSON.stringify(compiled.lts), before);
 });
 
 test('DOT export returns structured renderer-neutral graph interchange', () => {
