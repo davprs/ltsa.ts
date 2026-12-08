@@ -133,6 +133,31 @@ test('Progress witness validation checks terminal SCCs and complete Fair Choice 
   assert.equal(fabricatedLoop.ok, false);
 });
 
+test('derived inspection witnesses record limited claims and validate independently', () => {
+  const compiled = LTSA.compile('P = (spin -> P | leave -> END) \\ {spin}.');
+  const internal = LTSA.inspectInternalActionCycle(compiled.lts);
+  assert.equal(internal.kind, 'violation');
+  assert.equal(internal.witness.kind, 'internal-action-cycle');
+  assert.deepEqual(internal.witness.assumptions, { fairChoice: null });
+  assert.deepEqual(internal.witness.visibleExits.map(edge => edge.action), ['leave']);
+  const serialized = JSON.parse(JSON.stringify(internal.witness));
+  assert.deepEqual(LTSA.validateWitness(compiled.lts, serialized), { ok: true, value: serialized });
+  assert.equal(LTSA.validateWitness(compiled.lts, { ...serialized, visibleExits: [] }).ok, false);
+  assert.equal(LTSA.validateWitness(compiled.lts, {
+    ...serialized, assumptions: { fairChoice: true },
+  }).ok, false);
+
+  const avoidance = LTSA.inspectActionAvoidance(compiled.lts, ['leave', 'leave']);
+  assert.equal(avoidance.kind, 'violation');
+  assert.deepEqual(avoidance.witness.avoidedActions, ['leave']);
+  assert.equal(LTSA.validateWitness(compiled.lts, avoidance.witness).ok, true);
+  assert.equal(LTSA.validateWitness(compiled.lts, {
+    ...avoidance.witness, avoidedActions: ['tau'],
+  }).ok, false);
+  const session = LTSA.createTraversalSession(compiled.lts).value;
+  assert.equal(session.loadWitness(avoidance.witness).ok, true);
+});
+
 test('component-only compilation returns a reusable source-bound model without a composed graph', () => {
   const source = `
     A = (ready -> work -> A).
@@ -364,7 +389,7 @@ test('AUT export preserves classic header counts and transition tuples', () => {
 test('the package entry point exposes compilation, transformations, and witness-producing checks', () => {
   for (const operation of [
     'compile', 'minimize', 'determinize', 'checkSafety', 'checkProgress',
-    'checkLivelock', 'checkStarvation', 'checkAssertion',
+    'inspectInternalActionCycle', 'inspectActionAvoidance', 'checkAssertion',
   ]) {
     assert.equal(typeof LTSA[operation], 'function', `missing public operation ${operation}`);
   }

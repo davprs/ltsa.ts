@@ -1,11 +1,13 @@
-import { checkProgress as findProgressViolations } from './checks.js';
+import { findActionAvoidance, findInternalActionCycle, checkProgress as findProgressViolations } from './checks.js';
+import type { CycleWitness } from './checks.js';
 import type { Diagnostic } from './diagnostics.js';
+import { TAU } from './graph.js';
 import { validateGraphDocument } from './graph-document.js';
 import type { Lts, Transition } from './graph-document.js';
 import { compiledModelBinding } from './model.js';
 import type { CompiledModel } from './model.js';
 import { WITNESS_SCHEMA, WITNESS_VERSION } from './witness.js';
-import type { ProgressWitness, SafetyWitness } from './witness.js';
+import type { ActionAvoidanceWitness, InternalActionCycleWitness, ProgressWitness, SafetyWitness } from './witness.js';
 
 export interface CheckOptions {
   /** Maximum number of graph transitions inspected. */
@@ -149,4 +151,89 @@ export function checkProgress(model: CompiledModel, options: ProgressCheckOption
     kind: obligations.some(obligation => obligation.kind === 'violation') ? 'violation' : 'satisfied',
     graph: graph.id, statistics, obligations,
   };
+}
+
+interface DerivedResultBase extends CheckResultBase {
+  readonly assumptions: { readonly fairChoice: null };
+}
+
+export type InternalActionCycleResult = DerivedResultBase & (
+  | { readonly kind: 'satisfied'; readonly inspection: 'internal-action-cycle' }
+  | { readonly kind: 'violation'; readonly inspection: 'internal-action-cycle'; readonly witness: InternalActionCycleWitness }
+  | { readonly kind: 'inconclusive'; readonly inspection: 'internal-action-cycle'; readonly diagnostics: readonly Diagnostic[] }
+);
+
+export type ActionAvoidanceResult = DerivedResultBase & { readonly avoidedActions: readonly string[] } & (
+  | { readonly kind: 'satisfied'; readonly inspection: 'action-avoidance' }
+  | { readonly kind: 'violation'; readonly inspection: 'action-avoidance'; readonly witness: ActionAvoidanceWitness }
+  | { readonly kind: 'inconclusive'; readonly inspection: 'action-avoidance'; readonly diagnostics: readonly Diagnostic[] }
+);
+
+function projectWalk(graph: Lts, walk: CycleWitness): { prefix: Transition[]; cycle: Transition[] } {
+  const transitions = new Map(graph.transitions.map(edge => [`${edge.from}\0${edge.action}\0${edge.to}`, edge]));
+  const project = (edges: readonly { from: number; action: string; to: number }[]) =>
+    edges.map(edge => transitions.get(`${edge.from}\0${edge.action}\0${edge.to}`)!);
+  return { prefix: project(walk.prefix), cycle: project(walk.cycle) };
+}
+
+function derivedStatistics(graph: Lts): CheckStatistics {
+  return { visitedStates: graph.states.length, searchSteps: graph.transitions.length };
+}
+
+export function inspectInternalActionCycle(document: unknown): InternalActionCycleResult {
+  const valid = validateGraphDocument(document);
+  if (!valid.ok) {
+    return {
+      kind: 'inconclusive', inspection: 'internal-action-cycle', graph: null,
+      assumptions: { fairChoice: null }, statistics: { visitedStates: 0, searchSteps: 0 }, diagnostics: valid.diagnostics,
+    };
+  }
+  const graph = valid.value;
+  const walk = findInternalActionCycle(graph);
+  const base = {
+    inspection: 'internal-action-cycle' as const, graph: graph.id,
+    assumptions: { fairChoice: null }, statistics: derivedStatistics(graph),
+  };
+  if (!walk) return { kind: 'satisfied', ...base };
+  const { prefix, cycle } = projectWalk(graph, walk);
+  const states = new Set(cycle.flatMap(edge => [edge.from, edge.to]));
+  const visibleExits = graph.transitions.filter(edge => states.has(edge.from) && edge.action !== TAU);
+  const witness: InternalActionCycleWitness = {
+    schema: WITNESS_SCHEMA, version: WITNESS_VERSION, kind: 'internal-action-cycle', graph: graph.id,
+    assumptions: { fairChoice: null }, prefix, cycle, visibleExits,
+  };
+  return { kind: 'violation', ...base, witness };
+}
+
+export function inspectActionAvoidance(document: unknown, actions: readonly string[]): ActionAvoidanceResult {
+  const valid = validateGraphDocument(document);
+  if (!valid.ok) {
+    return {
+      kind: 'inconclusive', inspection: 'action-avoidance', graph: null, avoidedActions: [],
+      assumptions: { fairChoice: null }, statistics: { visitedStates: 0, searchSteps: 0 }, diagnostics: valid.diagnostics,
+    };
+  }
+  const graph = valid.value;
+  if (!Array.isArray(actions) || actions.some(action => typeof action !== 'string' || !action)) {
+    return {
+      kind: 'inconclusive', inspection: 'action-avoidance', graph: graph.id, avoidedActions: [],
+      assumptions: { fairChoice: null }, statistics: { visitedStates: 0, searchSteps: 0 },
+      diagnostics: [{
+        code: 'invalid-options', severity: 'error', message: 'Avoided actions must be nonempty action-name strings',
+        span: null, graph: graph.id,
+      }],
+    };
+  }
+  const avoidedActions = [...new Set(actions)].sort();
+  const walk = findActionAvoidance(graph, avoidedActions);
+  const base = {
+    inspection: 'action-avoidance' as const, graph: graph.id, avoidedActions,
+    assumptions: { fairChoice: null }, statistics: derivedStatistics(graph),
+  };
+  if (!walk) return { kind: 'satisfied', ...base };
+  const witness: ActionAvoidanceWitness = {
+    schema: WITNESS_SCHEMA, version: WITNESS_VERSION, kind: 'action-avoidance', graph: graph.id,
+    assumptions: { fairChoice: null }, avoidedActions, ...projectWalk(graph, walk),
+  };
+  return { kind: 'violation', ...base, witness };
 }

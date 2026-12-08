@@ -1,12 +1,6 @@
 import { outgoing, TAU } from './graph.js';
 import type { Lts, State, Transition } from './graph.js';
 
-export type SafetyResult = { readonly kind: 'safe' } | {
-  readonly kind: 'deadlock' | 'error';
-  readonly state: number;
-  readonly trace: readonly Transition[];
-};
-
 export function search<Edge extends Transition>(initial: number, edges: readonly Edge[][], match: (state: number) => boolean) {
   const pending = [initial];
   const previous = new Map<number, Edge | undefined>([[initial, undefined]]);
@@ -22,14 +16,6 @@ export function search<Edge extends Transition>(initial: number, edges: readonly
       pending.push(edge.to);
     }
   }
-}
-
-export function checkSafety(lts: Lts): SafetyResult {
-  const edges = outgoing(lts);
-  const result = search(lts.initial, edges, state => lts.states[state].kind === 'error'
-    || lts.states[state].kind === 'normal' && edges[state].length === 0);
-  if (!result) return { kind: 'safe' };
-  return { kind: lts.states[result.state].kind === 'error' ? 'error' : 'deadlock', ...result };
 }
 
 export interface ProgressProperty {
@@ -152,7 +138,7 @@ export function checkProgress(lts: Lts, properties?: readonly ProgressProperty[]
 }
 
 /** Find a reachable cycle of internal actions, whether or not a visible exit is enabled. */
-export function checkLivelock(lts: Lts): CycleWitness | undefined {
+export function findInternalActionCycle(lts: Lts): CycleWitness | undefined {
   const edges = outgoing(lts);
   const silent = edges.map(list => list.filter(edge => edge.action === TAU));
   for (const group of components(silent)) {
@@ -165,7 +151,7 @@ export function checkLivelock(lts: Lts): CycleWitness | undefined {
 }
 
 /** Find a reachable infinite execution that avoids all requested actions, without assuming fairness. */
-export function checkStarvation(lts: Lts, actions: readonly string[]): CycleWitness | undefined {
+export function findActionAvoidance(lts: Lts, actions: readonly string[]): CycleWitness | undefined {
   const edges = outgoing(lts);
   const sought = new Set(actions);
   const avoiding = edges.map(list => list.filter(edge => !sought.has(edge.action)));

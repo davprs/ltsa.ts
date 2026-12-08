@@ -1,5 +1,6 @@
 import type { OperationResult } from './diagnostics.js';
 import { validateGraphDocument } from './graph-document.js';
+import { TAU } from './graph.js';
 import type { State } from './graph.js';
 import type { Lts, Transition } from './graph-document.js';
 
@@ -27,6 +28,19 @@ export interface SafetyWitness extends WitnessCertificate {
   readonly failure: 'deadlock' | 'error';
   readonly state: number;
   readonly cycle: readonly [];
+}
+
+export interface InternalActionCycleWitness extends WitnessCertificate {
+  readonly kind: 'internal-action-cycle';
+  readonly assumptions: { readonly fairChoice: null };
+  /** Visible transitions enabled from states on the cycle; their presence prevents a livelock claim. */
+  readonly visibleExits: readonly Transition[];
+}
+
+export interface ActionAvoidanceWitness extends WitnessCertificate {
+  readonly kind: 'action-avoidance';
+  readonly assumptions: { readonly fairChoice: null };
+  readonly avoidedActions: readonly string[];
 }
 
 export interface ProgressWitness extends WitnessCertificate {
@@ -119,7 +133,7 @@ export function validateWitness(document: unknown, witness: unknown): OperationR
     };
   }
   if (witness.graph !== graph.id) return invalid(graph, 'Witness belongs to a different graph');
-  if (witness.kind !== 'safety' && witness.kind !== 'progress') {
+  if (!['safety', 'progress', 'internal-action-cycle', 'action-avoidance'].includes(String(witness.kind))) {
     return invalid(graph, `Unsupported witness kind '${String(witness.kind)}'`);
   }
   if (!Array.isArray(witness.prefix) || !Array.isArray(witness.cycle)) {
@@ -162,6 +176,36 @@ export function validateWitness(document: unknown, witness: unknown): OperationR
       return invalid(graph, 'Safety witness prefix is not a shortest failure trace');
     }
     return { ok: true, value: witness as unknown as SafetyWitness };
+  }
+
+  if (witness.kind === 'internal-action-cycle' || witness.kind === 'action-avoidance') {
+    if (!isRecord(witness.assumptions) || witness.assumptions.fairChoice !== null || !cycle.edges.length) {
+      return invalid(graph, 'Derived inspections require a nonempty cycle and no Fair Choice claim');
+    }
+    if (witness.kind === 'internal-action-cycle') {
+      if (cycle.edges.some(edge => edge.action !== TAU)) {
+        return invalid(graph, 'Internal-action-cycle witnesses must contain only tau cycle transitions');
+      }
+      const members = new Set(cycle.edges.flatMap(edge => [edge.from, edge.to]));
+      const expected = graph.transitions.filter(edge => members.has(edge.from) && edge.action !== TAU);
+      const actual = witness.visibleExits;
+      if (!Array.isArray(actual) || actual.length !== expected.length || actual.some((edge, index) =>
+        !isRecord(edge) || edge.id !== expected[index].id || edge.from !== expected[index].from
+        || edge.action !== expected[index].action || edge.to !== expected[index].to)) {
+        return invalid(graph, 'Internal-action-cycle visible exits do not match the cycle states');
+      }
+      return { ok: true, value: witness as unknown as InternalActionCycleWitness };
+    }
+    if (!Array.isArray(witness.avoidedActions)
+      || witness.avoidedActions.some(action => typeof action !== 'string' || !action)
+      || !sameStrings(witness.avoidedActions, [...new Set(witness.avoidedActions as string[])].sort())) {
+      return invalid(graph, 'Action-avoidance actions must be unique, sorted, nonempty strings');
+    }
+    const avoided = new Set(witness.avoidedActions as string[]);
+    if (cycle.edges.some(edge => avoided.has(edge.action))) {
+      return invalid(graph, 'Action-avoidance cycle contains an avoided action');
+    }
+    return { ok: true, value: witness as unknown as ActionAvoidanceWitness };
   }
 
   if (!isRecord(witness.assumptions) || witness.assumptions.fairChoice !== true

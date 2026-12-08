@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkAssertion, checkLivelock, checkProgress, checkSafety, checkStarvation, compile, determinize, minimize } from '../dist/index.js';
+import { checkAssertion, checkProgress, checkSafety, compile, determinize, inspectActionAvoidance, inspectInternalActionCycle, minimize } from '../dist/index.js';
 
 test('action prefix and recursion produce a cycle; STOP and END are distinct', () => {
   const result = compile('P = (tick -> P | stop -> STOP | finish -> END).');
@@ -196,9 +196,14 @@ test('Progress preserves initial STOP and END terminal kinds with empty prefixes
 test('derived cycle inspections distinguish action avoidance and internal silence', () => {
   const result = compile('P = (spin -> P | serve -> END) \\ {spin}.');
   assert.equal(result.ok, true, JSON.stringify(result));
-  const starvation = checkStarvation(result.lts, ['serve']);
-  assert.deepEqual(starvation.cycle.map(({ from, action, to }) => ({ from, action, to })), [{ from: 0, action: 'tau', to: 0 }]);
-  assert.deepEqual(checkLivelock(result.lts), starvation);
+  const avoidance = inspectActionAvoidance(result.lts, ['serve']);
+  assert.equal(avoidance.kind, 'violation');
+  assert.deepEqual(avoidance.witness.cycle.map(({ from, action, to }) => ({ from, action, to })), [{ from: 0, action: 'tau', to: 0 }]);
+  assert.deepEqual(avoidance.witness.assumptions, { fairChoice: null });
+  const internal = inspectInternalActionCycle(result.lts);
+  assert.equal(internal.kind, 'violation');
+  assert.deepEqual(internal.witness.cycle, avoidance.witness.cycle);
+  assert.deepEqual(internal.witness.visibleExits.map(edge => edge.action), ['serve']);
 });
 
 test('fluent LTL checks report a lasso when a request is never granted', () => {

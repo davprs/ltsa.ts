@@ -1032,7 +1032,7 @@
 
   function renderCheckOptions() {
     clear(refs.checkSelect);
-    const options = [['safety', 'Safety'], ['progress', 'Progress'], ['livelock', 'Livelock']];
+    const options = [['safety', 'Safety'], ['progress', 'Progress'], ['internal-cycle', 'Internal-action cycle']];
     if (state.result) for (const name of Object.keys(state.result.assertions)) options.push([`assert:${name}`, `Assertion · ${name}`]);
     for (const [value, label] of options) refs.checkSelect.append(h('option', { value, text: label }));
     if (!options.some(([value]) => value === state.checkKind)) state.checkKind = 'safety';
@@ -1055,8 +1055,8 @@
       } else if (state.checkKind === 'progress') {
         const verdict = globalThis.LTSA.checkProgress(result.model);
         analysis = { type: 'progress', verdict, declared: result.progress.length };
-      } else if (state.checkKind === 'livelock') {
-        analysis = { type: 'livelock', witness: globalThis.LTSA.checkLivelock(graph) };
+      } else if (state.checkKind === 'internal-cycle') {
+        analysis = { type: 'internal-cycle', verdict: globalThis.LTSA.inspectInternalActionCycle(graph) };
       } else {
         const name = state.checkKind.slice(7);
         const assertion = result.assertions[name];
@@ -1079,7 +1079,7 @@
       const obligation = analysis.verdict.obligations.find(item => item.kind === 'violation');
       if (obligation) return obligation.witnesses[0];
     }
-    if (analysis.type === 'livelock' && analysis.witness) return analysis.witness;
+    if (analysis.type === 'internal-cycle' && analysis.verdict.kind === 'violation') return analysis.verdict.witness;
     if (analysis.type === 'assertion' && analysis.verdict.kind === 'violation') return analysis.verdict;
     return null;
   }
@@ -1105,7 +1105,7 @@
     const analysis = state.analysis;
     if (state.stale && state.result && analysis.type !== 'idle') refs.analysisBody.append(h('p', { class: 'walkthrough-description', text: 'This verdict belongs to the previous successful compile. Run the check again to update it.' }));
     if (analysis.type === 'idle') {
-      refs.analysisBody.append(h('p', { class: 'analysis-placeholder', text: 'Choose Safety, Progress, Livelock, or an assertion. Checks compile stale source first and run on the original LTS.' }));
+      refs.analysisBody.append(h('p', { class: 'analysis-placeholder', text: 'Choose Safety, Progress, an internal-action cycle inspection, or an assertion. Checks compile stale source first and run on the original LTS.' }));
       return;
     }
     if (analysis.type === 'error') {
@@ -1150,12 +1150,16 @@
       if (violations.length > 12) refs.analysisBody.append(h('p', { class: 'walkthrough-description', text: `${violations.length - 12} further violations are not listed.` }));
       return;
     }
-    if (analysis.type === 'livelock') {
-      if (!analysis.witness) refs.analysisBody.append(analysisResult('No livelock found', 'No reachable cycle consisting entirely of internal tau actions was found.', 'safe'));
-      else {
-        const result = analysisResult('Livelock found', `A tau-only cycle is reachable after ${analysis.witness.prefix.length} prefix steps; the cycle contains ${analysis.witness.cycle.length} steps.`, 'warning');
-        result.append(button('Restart livelock cycle', () => loadWitness(analysis.witness), 'button button-small'));
+    if (analysis.type === 'internal-cycle') {
+      const { verdict } = analysis;
+      if (verdict.kind === 'satisfied') refs.analysisBody.append(analysisResult('No internal-action cycle found', 'No reachable cycle consisting entirely of internal tau actions was found.', 'safe'));
+      else if (verdict.kind === 'violation') {
+        const exits = verdict.witness.visibleExits.length;
+        const result = analysisResult('Potential internal-action cycle', `A tau-only cycle is reachable after ${verdict.witness.prefix.length} prefix steps; the cycle contains ${verdict.witness.cycle.length} steps. ${exits ? `${exits} visible exit${exits === 1 ? ' is' : 's are'} enabled, so this is not a fair-choice livelock verdict.` : 'No visible exits are enabled on this cycle.'} No fairness or starvation claim is made.`, 'warning');
+        result.append(button('Replay tau cycle', () => loadWitness(verdict.witness), 'button button-small'));
         refs.analysisBody.append(result);
+      } else {
+        refs.analysisBody.append(analysisResult('Internal-cycle inspection inconclusive', verdict.diagnostics.map(diagnostic => diagnostic.message).join(' '), 'warning'));
       }
       return;
     }

@@ -15,14 +15,15 @@ export { TAU } from './graph.js';
 export type { State, StateKind } from './graph.js';
 export { GRAPH_SCHEMA, GRAPH_VERSION, validateGraphDocument } from './graph-document.js';
 export type { GraphProvenance, Lts, Transition } from './graph-document.js';
-export { checkLivelock, checkStarvation } from './checks.js';
-export type { CycleWitness, ProgressProperty, ProgressViolation } from './checks.js';
-export { checkProgress, checkSafety } from './verification.js';
+export { checkProgress, checkSafety, inspectActionAvoidance, inspectInternalActionCycle } from './verification.js';
 export type {
-  CheckOptions, CheckStatistics, ProgressCheckOptions, ProgressObligationResult, ProgressResult, SafetyResult,
+  ActionAvoidanceResult, CheckOptions, CheckStatistics, InternalActionCycleResult,
+  ProgressCheckOptions, ProgressObligationResult, ProgressResult, SafetyResult,
 } from './verification.js';
 export { validateWitness, WITNESS_SCHEMA, WITNESS_VERSION } from './witness.js';
-export type { ProgressWitness, SafetyWitness, WitnessAssumptions, WitnessCertificate } from './witness.js';
+export type {
+  ActionAvoidanceWitness, InternalActionCycleWitness, ProgressWitness, SafetyWitness, WitnessAssumptions, WitnessCertificate,
+} from './witness.js';
 export { checkAssertion } from './ltl.js';
 export type { Assertion, AssertionOptions, AssertionResult } from './ltl.js';
 export type { AssertionMetadata, CompiledModel, CompositionOutcome } from './model.js';
