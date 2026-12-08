@@ -171,3 +171,39 @@ A derived diagnostic consisting of a reachable tau-only closed walk with no defa
 ## Action-avoiding execution
 
 A derived diagnostic consisting of a reachable closed walk that avoids a requested action set. Alone it does not prove Fair Choice, infinite enablement, or model-level starvation.
+
+## Standalone engine
+
+The dependency-free typed ES module that compiles FSP and provides graph operations, checks, witnesses, traversal, and animation in Node.js or Chrome without Java, the workbench, DOM, filesystem, or network. Workers, language tooling, and visualization are adapters to this module. See [ADR 0004](docs/adr/0004-standalone-typescript-engine-contract.md).
+
+## CompiledModel
+
+The immutable, reusable result of successful source and component compilation. It retains source and target identity, available targets, component LTSs, source-bound progress and assertion declarations, warnings, and the metadata required for synchronized component animation. It is a runtime value, not a JSON persistence format.
+
+## Composition outcome
+
+The explicit result of attempting to generate a CompiledModel's original composed LTS. It distinguishes completed generation, deliberate component-only compilation, and inconclusive generation caused by a limit, cancellation, or incomplete exploration. Successful source compilation can therefore coexist with an unavailable original LTS, but never with a partial LTS presented as complete.
+
+## Operation result
+
+A discriminated engine result containing either a complete value or structured diagnostics. Transformations and exports use operation results for expected failures and limits. Verification instead uses satisfied, violation, and inconclusive because a property violation is a completed analysis, not an operation failure.
+
+## Structured diagnostic
+
+A JSON-compatible diagnostic with a stable code, severity, message, and source-span field. Source spans use zero-based UTF-16 offsets and lengths; operation-level failures use an explicit null span. Expected compatibility and resource outcomes are diagnostics rather than arbitrary exceptions.
+
+## Session snapshot
+
+A versioned JSON-compatible representation of traversal or synchronized-animation state, including semantic graph/component/transition identities, history cursor, and overlay data. It is validated before restoration. A snapshot is distinct from the live independent session object that produces it.
+
+## Document schema version
+
+The explicit identifier and integer version of a persisted graph, witness, snapshot, or related public document. Readers reject unsupported versions and malformed references. Compatible additive changes retain the version; breaking changes require a new one.
+
+## Graph identity
+
+A deterministic content-derived identifier for the behaviorally relevant graph payload, used by results, witnesses, and snapshots. Display names and provenance remain separate. State and transition identifiers are deterministic integers local to a graph and are treated as opaque references by consumers.
+
+## Cooperative cancellation
+
+Host-neutral cancellation through a `shouldCancel()` callback polled at safe engine checkpoints. Cancellation cannot produce a partial graph or witness. Timers, `AbortSignal`, and Worker termination remain adapter concerns rather than core dependencies.
