@@ -4,6 +4,8 @@ import type { Assertion } from './ltl.js';
 import type { Diagnostic, OperationResult } from './diagnostics.js';
 import { createGraphDocument, validateGraphDocument } from './graph-document.js';
 import type { Lts } from './graph-document.js';
+import { bindCompiledModel } from './model.js';
+import type { CompiledModel, CompositionOutcome } from './model.js';
 import { FspError, parse, UnsupportedConstructError } from './syntax.js';
 import { determinize as determinizeGraph, GraphLimitError, minimize as minimizeGraph } from './transform.js';
 
@@ -17,6 +19,7 @@ export { checkLivelock, checkProgress, checkSafety, checkStarvation } from './ch
 export type { CycleWitness, ProgressProperty, ProgressViolation, SafetyResult } from './checks.js';
 export { checkAssertion } from './ltl.js';
 export type { Assertion, AssertionOptions, AssertionResult } from './ltl.js';
+export type { AssertionMetadata, CompiledModel, CompositionOutcome } from './model.js';
 
 function transformationFailure(operation: string, graph: Lts, error: GraphLimitError): OperationResult<never> {
   return {
@@ -50,10 +53,17 @@ export function determinize(graph: Lts): OperationResult<Lts> {
   }
 }
 
+export interface CompileOptions {
+  /** Retain component LTSs without attempting exhaustive composition. */
+  readonly componentOnly?: boolean;
+}
+
 export type CompileResult =
   | {
     readonly ok: true;
-    readonly lts: Lts;
+    readonly model: CompiledModel;
+    readonly lts?: Lts;
+    readonly composition: CompositionOutcome;
     readonly targets: readonly string[];
     readonly warnings: readonly Diagnostic[];
     readonly progress: readonly ProgressProperty[];
@@ -61,7 +71,7 @@ export type CompileResult =
   }
   | { readonly ok: false; readonly diagnostics: readonly Diagnostic[] };
 
-export function compile(source: string, target?: string): CompileResult {
+export function compile(source: string, target?: string, options: CompileOptions = {}): CompileResult {
   try {
     const program = parse(source);
     const targets = [...program.definitions.keys()];
@@ -78,13 +88,26 @@ export function compile(source: string, target?: string): CompileResult {
       };
     }
     const compiler = new Compiler(program);
+    const components = compiler.components(selected).map(component =>
+      createGraphDocument(component, { kind: 'original', target: selected }));
+    const lts = options.componentOnly ? undefined
+      : createGraphDocument(compiler.compose(selected, compiler.components(selected)), { kind: 'original', target: selected });
+    const progress = compiler.progress();
+    const assertions = compiler.assertions();
+    const model: CompiledModel = {
+      source, target: selected, targets, warnings: compiler.warnings, components, progress,
+      assertions: Object.keys(assertions).map(name => ({ name })),
+    };
+    bindCompiledModel(model, { assertions, original: lts });
     return {
       ok: true,
-      lts: createGraphDocument(compiler.compile(selected), { kind: 'original', target: selected }),
+      model,
+      ...(lts ? { lts } : {}),
+      composition: options.componentOnly ? { kind: 'component-only' } : { kind: 'completed' },
       targets,
       warnings: compiler.warnings,
-      progress: compiler.progress(),
-      assertions: compiler.assertions(),
+      progress,
+      assertions,
     };
   } catch (error) {
     if (!(error instanceof FspError)) throw error;

@@ -21,6 +21,26 @@ test('the package entry point supports direct engine use without the workbench',
   assert.equal(result.lts.states.length, stateCount, 'transformations must not mutate the input graph');
 });
 
+test('component-only compilation returns a reusable source-bound model without a composed graph', () => {
+  const source = `
+    A = (ready -> work -> A).
+    B = (ready -> done -> B).
+    ||SYSTEM = (A || B).
+  `;
+  const result = LTSA.compile(source, 'SYSTEM', { componentOnly: true });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.lts, undefined);
+  assert.deepEqual(result.composition, { kind: 'component-only' });
+  assert.equal(result.model.source, source);
+  assert.equal(result.model.target, 'SYSTEM');
+  assert.deepEqual(result.model.targets, ['A', 'B', 'SYSTEM']);
+  assert.equal(result.model.components.length, 2);
+  assert.deepEqual(result.model.components.map(graph => graph.name), ['A', 'B']);
+  assert.deepEqual(result.model.progress, []);
+  assert.deepEqual(result.model.assertions, []);
+  assert.equal(result.model.warnings, result.warnings);
+});
+
 test('compiled graphs have deterministic versioned identities independent of display names', () => {
   const first = LTSA.compile('P = (go -> P).');
   const second = LTSA.compile('Q = (go -> Q).');

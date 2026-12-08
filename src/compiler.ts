@@ -45,10 +45,17 @@ export class Compiler {
     this.expressions = new Expressions(program);
   }
 
-  compile(target: string): Lts {
+  components(target: string): readonly Lts[] {
+    return this.instance(this.program.definitions.get(target)!);
+  }
+
+  compose(target: string, graphs: readonly Lts[]): Lts {
     const definition = this.program.definitions.get(target)!;
-    const graphs = this.instance(definition);
     return graphs.length === 1 ? { ...graphs[0], name: target } : this.product(target, graphs, definition.name);
+  }
+
+  compile(target: string): Lts {
+    return this.compose(target, this.components(target));
   }
 
   progress(): ProgressProperty[] {
