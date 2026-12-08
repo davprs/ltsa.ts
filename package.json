@@ -12,6 +12,7 @@
   "scripts": {
     "build": "tsc",
     "test": "npm run build && node --test test/*.test.mjs",
+    "test:package": "npm run build && node test/package-consumer.mjs",
     "test:compat": "npm run build && node test/reference/compatibility.mjs",
     "test:web": "npm run prototype && node --test test/browser/workbench.mjs",
     "prototype": "npm run build && node prototype/build.mjs"

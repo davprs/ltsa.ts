@@ -628,14 +628,14 @@
     clear(refs.diagnostics);
     refs.diagnostics.classList.toggle('hidden', state.diagnostics.length === 0);
     for (const diagnostic of state.diagnostics) {
-      const at = offsetPosition(state.source, diagnostic.offset);
+      const at = offsetPosition(state.source, diagnostic.span?.offset ?? 0);
       const control = button(`Line ${at.line}, column ${at.column}: ${diagnostic.message}`, () => focusDiagnostic(diagnostic), 'diagnostic');
       refs.diagnostics.append(control);
     }
     clear(refs.warnings);
     refs.warnings.classList.toggle('hidden', state.warnings.length === 0);
     for (const warning of state.warnings) {
-      const at = offsetPosition(state.source, warning.offset);
+      const at = offsetPosition(state.source, warning.span?.offset ?? 0);
       refs.warnings.append(h('div', { text: `Warning · line ${at.line}, column ${at.column}: ${warning.message}` }));
     }
   }
@@ -647,8 +647,8 @@
   }
 
   function focusDiagnostic(diagnostic) {
-    const start = Math.max(0, Math.min(diagnostic.offset, state.source.length));
-    const length = Math.max(0, Math.min(diagnostic.length || 0, state.source.length - start));
+    const start = Math.max(0, Math.min(diagnostic.span?.offset ?? 0, state.source.length));
+    const length = Math.max(0, Math.min(diagnostic.span?.length ?? 0, state.source.length - start));
     refs.editor.focus();
     refs.editor.setSelectionRange(start, start + length);
     updateEditorMeta();

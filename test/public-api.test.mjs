@@ -18,6 +18,50 @@ test('the package entry point supports direct engine use without the workbench',
   assert.equal(result.lts.states.length, stateCount, 'transformations must not mutate the input graph');
 });
 
+test('compiled graphs have deterministic versioned identities independent of display names', () => {
+  const first = LTSA.compile('P = (go -> P).');
+  const second = LTSA.compile('Q = (go -> Q).');
+  assert.equal(first.ok, true, JSON.stringify(first));
+  assert.equal(second.ok, true, JSON.stringify(second));
+
+  assert.equal(first.lts.schema, 'ltsa.lts');
+  assert.equal(first.lts.version, 1);
+  assert.equal(first.lts.id, second.lts.id);
+  assert.deepEqual(first.lts.provenance, { kind: 'original', target: 'P' });
+  assert.deepEqual(second.lts.provenance, { kind: 'original', target: 'Q' });
+  assert.notEqual(first.lts.name, second.lts.name);
+  assert.equal(new Set(first.lts.transitions.map(edge => edge.id)).size, first.lts.transitions.length);
+  for (const edge of first.lts.transitions) assert.ok(Number.isInteger(edge.id));
+  assert.equal(JSON.parse(JSON.stringify(first.lts)).id, first.lts.id);
+});
+
+test('DOT export returns structured renderer-neutral graph interchange', () => {
+  const compiled = LTSA.compile('P = (start -> finish -> END).');
+  assert.equal(compiled.ok, true, JSON.stringify(compiled));
+
+  const result = LTSA.exportDOT(compiled.lts);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.match(result.value, /^digraph "P" \{/);
+  assert.match(result.value, /rankdir=LR/);
+  assert.match(result.value, /label="start"/);
+  assert.match(result.value, /label="finish"/);
+  assert.match(result.value, /shape=doublecircle/);
+});
+
+test('AUT export preserves classic header counts and transition tuples', () => {
+  const compiled = LTSA.compile('P = (start -> finish -> END).');
+  assert.equal(compiled.ok, true, JSON.stringify(compiled));
+
+  const result = LTSA.exportAUT(compiled.lts);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  const lines = result.value.trim().split('\n');
+  assert.equal(lines[0], 'des(0,2,3)');
+  assert.deepEqual(new Set(lines.slice(1)), new Set([
+    '(0,"start",1)',
+    '(1,"finish",2)',
+  ]));
+});
+
 test('the package entry point exposes compilation, transformations, and witness-producing checks', () => {
   for (const operation of [
     'compile', 'minimize', 'determinize', 'checkSafety', 'checkProgress',

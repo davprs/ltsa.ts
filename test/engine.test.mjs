@@ -43,7 +43,7 @@ test('a bounded indexed process enables only the guarded actions at each state',
                     | when i > 0 down[i] -> LEVEL[i-1]).
   `);
   assert.equal(result.ok, true, JSON.stringify(result));
-  assert.deepEqual(result.lts.transitions, [
+  assert.deepEqual(result.lts.transitions.map(({ from, action, to }) => ({ from, action, to })), [
     { from: 0, action: 'up.0', to: 1 },
     { from: 1, action: 'up.1', to: 2 },
     { from: 1, action: 'down.1', to: 0 },
@@ -70,7 +70,7 @@ test('progress, starvation, and livelock distinguish fairness and silence', () =
   assert.equal(result.ok, true, JSON.stringify(result));
   assert.deepEqual(checkProgress(result.lts, result.progress), []);
   const starvation = checkStarvation(result.lts, ['serve']);
-  assert.deepEqual(starvation.cycle, [{ from: 0, action: 'tau', to: 0 }]);
+  assert.deepEqual(starvation.cycle.map(({ from, action, to }) => ({ from, action, to })), [{ from: 0, action: 'tau', to: 0 }]);
   assert.deepEqual(checkLivelock(result.lts), starvation);
 });
 
@@ -144,13 +144,19 @@ test('duplicate index variables are diagnosed instead of shadowing outer binding
     assert.equal(result.ok, false, JSON.stringify(result));
     assert.match(result.diagnostics[0].message, /duplicate variable 'i'/i);
     const first = source.indexOf('i');
-    assert.equal(result.diagnostics[0].offset, source.indexOf('i', first + 1));
+    assert.equal(result.diagnostics[0].span.offset, source.indexOf('i', first + 1));
   }
 });
 
-test('malformed input produces a source diagnostic instead of a graph', () => {
+test('malformed input produces a structured source diagnostic instead of a graph', () => {
   const source = 'P = (go -> ).';
   const result = compile(source);
   assert.equal(result.ok, false);
-  assert.equal(result.diagnostics[0].offset, source.indexOf(')'));
+  assert.deepEqual(result.diagnostics, [{
+    code: 'invalid-source',
+    severity: 'error',
+    message: result.diagnostics[0].message,
+    span: { offset: source.indexOf(')'), length: 1 },
+  }]);
+  assert.match(result.diagnostics[0].message, /expected|unexpected|process|action|token/i);
 });

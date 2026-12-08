@@ -4,7 +4,7 @@ import { outgoing, reachable, TAU } from './graph.js';
 import type { Lts, State, StateKind, Transition } from './graph.js';
 import { FspError } from './syntax.js';
 import type { AlphabetModifiers, Call, CompositeExpr, Definition, Program, Relabel, StateExpr, Token, Value } from './syntax.js';
-import type { Diagnostic } from './index.js';
+import type { Diagnostic } from './diagnostics.js';
 import { determinize, GraphLimitError, minimize, minimizeProcess } from './transform.js';
 import type { ProgressProperty } from './checks.js';
 import { bindAssertions } from './ltl.js';
@@ -154,7 +154,12 @@ export class Compiler {
         const location = `${token.offset}:${key}`;
         if (!reported.has(location)) {
           reported.add(location);
-          this.warnings.push({ message: `Undefined state '${key}' is treated as ERROR`, offset: token.offset, length: token.text.length });
+          this.warnings.push({
+            code: 'undefined-state',
+            severity: 'warning',
+            message: `Undefined state '${key}' is treated as ERROR`,
+            span: { offset: token.offset, length: token.text.length },
+          });
         }
         return error;
       }
