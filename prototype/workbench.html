@@ -1,0 +1,2545 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="A local-first prototype of the LTSA.ts FSP workbench. Compile process algebra, inspect transition systems, and replay verification witnesses.">
+  <title>LTSA.ts — FSP workbench prototype</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #fff8f2;
+      --white: #ffffff;
+      --paper-low: #faf2eb;
+      --paper-mid: #f4ede6;
+      --paper-high: #eee7e0;
+      --ink: #1e1b17;
+      --muted: #3e4947;
+      --teal: #005c55;
+      --teal-bright: #0f766e;
+      --teal-soft: #d9e5e2;
+      --amber: #904d00;
+      --amber-bright: #d97707;
+      --amber-soft: #fef3c7;
+      --green: #15803d;
+      --green-soft: #dcfce7;
+      --red: #ba1a1a;
+      --red-soft: #ffdad6;
+      --line: #bdc9c6;
+      --line-strong: #6e7977;
+      --display: "Space Grotesk", "Avenir Next", "Segoe UI", sans-serif;
+      --body: "Geist", "Inter", "Segoe UI", sans-serif;
+      --mono: "Space Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+      --radius: 6px;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 14px/1.55 var(--body); }
+    button, input, select, textarea { font: inherit; }
+    button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
+    button { cursor: pointer; }
+    a { color: var(--teal); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    :focus-visible { outline: 2px solid var(--teal-bright); outline-offset: 3px; }
+    ::selection { background: #a3faef; color: var(--ink); }
+    .skip-link { position: fixed; top: 8px; left: 8px; z-index: 100; padding: 8px 12px; background: var(--ink); color: white; transform: translateY(-150%); }
+    .skip-link:focus { transform: translateY(0); }
+    .shell { min-height: 100vh; display: flex; flex-direction: column; }
+    .topbar { position: sticky; top: 0; z-index: 20; background: var(--paper); border-bottom: 1px solid var(--line); }
+    .topbar-inner { max-width: 1500px; margin: auto; min-height: 62px; padding: 10px 24px; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+    .brand { display: flex; align-items: center; gap: 10px; color: var(--ink); font-family: var(--display); font-weight: 700; font-size: 17px; }
+    .brand:hover { text-decoration: none; }
+    .brand-mark { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 4px; background: var(--teal); color: white; }
+    .brand-mark svg { width: 19px; height: 19px; }
+    .version { padding: 2px 7px; border: 1px solid var(--line); border-radius: 4px; background: var(--paper-mid); color: var(--muted); font: 10px/1.6 var(--mono); font-weight: 400; }
+    .nav { display: flex; align-items: center; gap: 24px; }
+    .nav a { color: var(--muted); font-weight: 500; }
+    .nav a[aria-current="page"] { color: var(--teal); }
+    .top-actions { display: flex; align-items: center; gap: 12px; }
+    .local-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; background: var(--paper-low); border: 1px solid var(--line); border-radius: 4px; color: var(--muted); font-size: 11px; white-space: nowrap; }
+    .local-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
+    main { flex: 1; }
+    .page { max-width: 1280px; margin: auto; padding: 0 24px; }
+    .prototype-note { border-bottom: 1px solid var(--line); background: var(--paper-mid); }
+    .prototype-note-inner { max-width: 1500px; margin: auto; padding: 9px 24px; display: flex; gap: 12px; align-items: baseline; color: var(--muted); font-size: 12px; }
+    .prototype-note strong { color: var(--amber); font: 600 10px/1.5 var(--mono); letter-spacing: .07em; text-transform: uppercase; white-space: nowrap; }
+    .button { min-height: 34px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 7px 12px; border: 1px solid var(--line); border-radius: 4px; background: var(--white); color: var(--ink); font-size: 12px; font-weight: 600; line-height: 1.2; transition: background 100ms ease-out, border-color 100ms ease-out, color 100ms ease-out; }
+    .button:hover { border-color: var(--teal); text-decoration: none; }
+    .button-primary { background: var(--teal); border-color: var(--teal); color: white; }
+    .button-primary:hover { background: var(--teal-bright); color: white; }
+    .button-amber { background: var(--amber); border-color: var(--amber); color: white; }
+    .button-quiet { background: transparent; border-color: transparent; }
+    .button-small { min-height: 28px; padding: 5px 8px; font-size: 11px; }
+    .button:disabled { opacity: .45; cursor: not-allowed; border-color: var(--line); }
+    .button svg, .icon { width: 16px; height: 16px; flex: 0 0 auto; }
+    .eyebrow { margin: 0 0 10px; color: var(--teal); font: 600 11px/1.4 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+    h1, h2, h3, p { margin-top: 0; }
+    h1, h2, h3 { font-family: var(--display); }
+    h1 { margin-bottom: 18px; font-size: clamp(34px, 5vw, 58px); line-height: 1.02; letter-spacing: -.045em; max-width: 780px; }
+    h2 { font-size: 28px; line-height: 1.2; letter-spacing: -.025em; }
+    h3 { font-size: 16px; line-height: 1.3; }
+    .lede { max-width: 680px; color: var(--muted); font-size: 17px; line-height: 1.55; }
+    .hero { padding: 58px 0 44px; border-bottom: 1px solid var(--line); background: var(--paper-low); }
+    .hero-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(370px, .85fr); gap: 64px; align-items: center; }
+    .hero-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 26px; }
+    .hero-specimen { position: relative; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--white); }
+    .specimen-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--paper-mid); font: 11px/1.4 var(--mono); color: var(--muted); }
+    .specimen-body { display: grid; grid-template-columns: 1fr 1fr; min-height: 260px; }
+    .specimen-code { margin: 0; padding: 24px 18px; border-right: 1px solid var(--line); color: var(--ink); font: 12px/2 var(--mono); white-space: pre-wrap; }
+    .specimen-graph { display: grid; place-items: center; padding: 20px; background-image: radial-gradient(var(--line) .8px, transparent .8px); background-size: 18px 18px; }
+    .specimen-graph svg { width: 100%; max-width: 240px; overflow: visible; }
+    .specimen-caption { padding: 10px 14px; border-top: 1px solid var(--line); color: var(--muted); font: 11px/1.5 var(--mono); }
+    .inline-state { fill: var(--white); stroke: var(--teal); stroke-width: 2; }
+    .inline-state-current { fill: var(--amber-soft); stroke: var(--amber-bright); }
+    .inline-edge { fill: none; stroke: var(--line-strong); stroke-width: 1.5; marker-end: url(#hero-arrow); }
+    .inline-label { fill: var(--muted); font: 10px var(--mono); }
+    .principles { padding: 42px 0; }
+    .section-heading { display: flex; justify-content: space-between; align-items: end; gap: 20px; margin-bottom: 20px; }
+    .section-heading h2 { margin-bottom: 5px; }
+    .section-heading p { margin-bottom: 0; color: var(--muted); max-width: 650px; }
+    .principle-grid { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--white); }
+    .principle { padding: 20px; border-right: 1px solid var(--line); }
+    .principle:last-child { border-right: 0; }
+    .principle-token { display: inline-block; margin-bottom: 16px; padding: 3px 7px; border-radius: 4px; background: var(--teal-soft); color: var(--teal); font: 11px/1.5 var(--mono); }
+    .principle h3 { margin-bottom: 8px; }
+    .principle p { margin: 0; color: var(--muted); font-size: 13px; }
+    .examples-section { padding: 38px 0 52px; border-top: 1px solid var(--line); }
+    .example-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+    .example-card { display: flex; flex-direction: column; min-height: 225px; padding: 18px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--white); }
+    .example-card-top { display: flex; align-items: start; justify-content: space-between; gap: 8px; }
+    .example-card h3 { margin-bottom: 8px; }
+    .example-card p { color: var(--muted); font-size: 13px; }
+    .example-card code { display: block; margin: auto 0 16px; color: var(--muted); font: 10px/1.6 var(--mono); }
+    .badge { display: inline-flex; align-items: center; gap: 5px; padding: 3px 7px; border: 1px solid transparent; border-radius: 4px; font: 600 10px/1.4 var(--body); white-space: nowrap; }
+    .badge-safe { background: var(--green-soft); color: #14532d; }
+    .badge-warning { background: var(--amber-soft); color: #78350f; }
+    .badge-error { background: var(--red-soft); color: #93000a; }
+    .badge-neutral { background: var(--paper-mid); color: var(--muted); border-color: var(--line); }
+    .guide { padding: 42px 0 56px; }
+    .guide-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 32px; }
+    .guide-index { position: sticky; top: 88px; align-self: start; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper-low); }
+    .guide-index nav { display: grid; gap: 8px; margin-top: 12px; }
+    .guide-index a { font-size: 12px; }
+    .guide-section { margin-bottom: 32px; }
+    .guide-section h2 { padding-bottom: 8px; border-bottom: 1px solid var(--line); font-size: 23px; }
+    .guide-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .guide-card { padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--white); }
+    .guide-card p { color: var(--muted); font-size: 13px; }
+    .guide-card pre, .code-block { overflow: auto; margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 4px; background: var(--paper-low); font: 11px/1.7 var(--mono); }
+    .workbench-page { max-width: 1500px; margin: auto; padding: 16px 20px 28px; }
+    .workbench-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
+    .workbench-heading h1 { margin: 0; font-size: 23px; letter-spacing: -.02em; }
+    .file-identity { display: flex; align-items: center; gap: 9px; min-width: 0; }
+    .file-identity input { width: min(280px, 42vw); padding: 5px 7px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--ink); font: 600 16px/1.4 var(--display); }
+    .file-identity input:hover, .file-identity input:focus { border-color: var(--line); background: var(--white); }
+    .workbench-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; justify-content: end; }
+    .workbench-grid { display: grid; grid-template-columns: 205px minmax(330px, .82fr) minmax(440px, 1.18fr); gap: 10px; align-items: start; }
+    .panel { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--white); overflow: hidden; }
+    .panel-header { min-height: 42px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 11px; border-bottom: 1px solid var(--line); background: var(--paper-low); }
+    .panel-title { margin: 0; font: 600 12px/1.3 var(--body); }
+    .panel-kicker { color: var(--muted); font: 10px/1.4 var(--mono); }
+    .library { background: var(--paper-low); }
+    .library-section { padding: 12px 9px 8px; }
+    .library-section + .library-section { border-top: 1px solid var(--line); }
+    .library-label { margin: 0 5px 7px; color: var(--muted); font: 600 10px/1.4 var(--mono); letter-spacing: .06em; text-transform: uppercase; }
+    .model-list { display: grid; gap: 3px; }
+    .model-button { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 8px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--ink); text-align: left; font-size: 12px; }
+    .model-button:hover { background: var(--white); border-color: var(--line); }
+    .model-button[aria-current="true"] { background: var(--white); border-color: var(--teal); color: var(--teal); }
+    .model-button small { display: block; color: var(--muted); font: 9px/1.4 var(--mono); }
+    .empty-copy { margin: 4px 6px 10px; color: var(--muted); font-size: 11px; }
+    .editor-panel { min-height: 630px; display: flex; flex-direction: column; }
+    .editor-toolbar { display: flex; align-items: center; gap: 6px; }
+    .target-select, .check-select { max-width: 155px; min-height: 28px; padding: 4px 24px 4px 7px; border: 1px solid var(--line); border-radius: 4px; background: var(--white); color: var(--ink); font: 11px/1.4 var(--mono); }
+    .editor-wrap { position: relative; flex: 1; min-height: 420px; display: grid; grid-template-columns: 42px 1fr; background: var(--white); }
+    .line-numbers { padding: 16px 9px; border-right: 1px solid var(--line); background: var(--paper-low); color: var(--line-strong); font: 12px/1.75 var(--mono); text-align: right; user-select: none; overflow: hidden; white-space: pre; }
+    .source-editor { width: 100%; height: 100%; min-height: 420px; resize: none; padding: 16px; border: 0; border-radius: 0; outline: 0; background: var(--white); color: var(--ink); caret-color: var(--teal); font: 12px/1.75 var(--mono); tab-size: 2; white-space: pre; overflow: auto; }
+    .source-editor:focus { box-shadow: inset 0 0 0 2px var(--teal-soft); }
+    .source-editor[aria-invalid="true"] { box-shadow: inset 3px 0 0 var(--red); }
+    .editor-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 34px; padding: 6px 10px; border-top: 1px solid var(--line); background: var(--paper-low); color: var(--muted); font: 10px/1.5 var(--mono); }
+    .stale-banner, .diagnostics { padding: 10px 12px; border-top: 1px solid var(--line); }
+    .stale-banner { background: var(--amber-soft); color: #78350f; font-size: 11px; }
+    .diagnostics { max-height: 135px; overflow: auto; background: var(--red-soft); }
+    .diagnostic { width: 100%; padding: 4px 0; border: 0; background: transparent; color: #93000a; text-align: left; font: 11px/1.5 var(--mono); }
+    .diagnostic:hover { text-decoration: underline; }
+    .warning-list { padding: 8px 12px; border-top: 1px solid var(--line); background: var(--amber-soft); color: #78350f; font: 10px/1.5 var(--mono); }
+    .right-stack { display: grid; gap: 10px; }
+    .graph-panel { min-height: 420px; }
+    .graph-tabs { display: inline-flex; padding: 2px; border: 1px solid var(--line); border-radius: 4px; background: var(--paper-mid); }
+    .graph-tab { padding: 4px 7px; border: 0; border-radius: 3px; background: transparent; color: var(--muted); font-size: 10px; font-weight: 600; }
+    .graph-tab[aria-pressed="true"] { background: var(--white); color: var(--teal); }
+    .graph-meta { display: flex; align-items: center; gap: 10px; color: var(--muted); font: 10px/1.4 var(--mono); }
+    .graph-canvas { position: relative; height: 335px; overflow: auto; background-color: var(--white); background-image: radial-gradient(var(--line) .75px, transparent .75px); background-size: 20px 20px; }
+    .graph-canvas.stale { opacity: .52; }
+    .graph-canvas svg { display: block; max-width: none; }
+    .graph-empty { height: 100%; min-height: 300px; display: grid; place-items: center; padding: 30px; color: var(--muted); text-align: center; }
+    .graph-empty strong { display: block; margin-bottom: 6px; color: var(--ink); font-family: var(--display); }
+    .graph-node { cursor: pointer; }
+    .graph-node circle { fill: var(--white); stroke: var(--teal); stroke-width: 1.8; transition: fill 220ms cubic-bezier(.2,0,0,1), stroke 220ms ease-out; }
+    .graph-node text { fill: var(--ink); font: 11px var(--mono); text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+    .graph-node.visited circle { fill: var(--teal-soft); }
+    .graph-node.current circle { fill: var(--amber-soft); stroke: var(--amber-bright); stroke-width: 3; }
+    .graph-node.error circle { fill: var(--red-soft); stroke: var(--red); }
+    .graph-node.end circle { stroke: var(--green); stroke-width: 3; }
+    .graph-node.selected circle { stroke-dasharray: 3 2; }
+    .graph-edge { fill: none; stroke: var(--line-strong); stroke-width: 1.35; marker-end: url(#lts-arrow); }
+    .graph-edge.active { stroke: var(--amber-bright); stroke-width: 2.7; marker-end: url(#lts-arrow-active); }
+    .graph-edge-label { fill: var(--muted); font: 9px var(--mono); paint-order: stroke; stroke: var(--white); stroke-width: 4px; stroke-linejoin: round; }
+    .graph-edge-label.active { fill: var(--amber); font-weight: 700; }
+    .state-inspector { display: flex; align-items: center; gap: 8px; min-height: 45px; padding: 8px 11px; border-top: 1px solid var(--line); background: var(--paper-low); overflow-x: auto; }
+    .state-label { color: var(--muted); font: 10px/1.4 var(--mono); white-space: nowrap; }
+    .action-chip { flex: 0 0 auto; padding: 4px 7px; border: 1px solid var(--line); border-radius: 999px; background: var(--white); color: var(--teal); font: 10px/1.4 var(--mono); }
+    .action-chip:hover { border-color: var(--teal); background: var(--teal-soft); }
+    .action-chip:disabled { color: var(--muted); opacity: .5; cursor: not-allowed; }
+    .trace-panel { background: var(--white); }
+    .trace-controls { display: flex; align-items: center; gap: 5px; }
+    .trace-tape { display: flex; align-items: stretch; min-height: 74px; overflow-x: auto; background: var(--paper-low); }
+    .trace-origin { flex: 0 0 auto; min-width: 65px; display: grid; place-items: center; padding: 10px; border-right: 1px solid var(--line); color: var(--teal); font: 10px/1.4 var(--mono); }
+    .trace-step { position: relative; flex: 0 0 auto; min-width: 105px; padding: 10px 12px; border: 0; border-right: 1px solid var(--line); background: transparent; color: var(--muted); text-align: left; font: 10px/1.5 var(--mono); }
+    .trace-step:hover { background: var(--white); }
+    .trace-step[aria-current="step"] { background: var(--amber-soft); color: var(--amber); box-shadow: inset 0 -3px 0 var(--amber-bright); }
+    .trace-step.done { color: var(--teal); }
+    .trace-step small { display: block; margin-bottom: 4px; color: inherit; opacity: .75; }
+    .trace-empty { align-self: center; padding: 12px; color: var(--muted); font-size: 11px; }
+    .cycle-marker { color: var(--amber); font-size: 9px; text-transform: uppercase; }
+    .analysis-panel { min-height: 145px; }
+    .analysis-controls { display: flex; align-items: center; gap: 7px; }
+    .analysis-body { padding: 12px; }
+    .analysis-placeholder { margin: 0; color: var(--muted); font-size: 12px; }
+    .analysis-result { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
+    .analysis-result h3 { margin: 0 0 4px; font-size: 14px; }
+    .analysis-result p { margin: 0; color: var(--muted); font-size: 11px; }
+    .walkthrough { margin-top: 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper-low); }
+    .walkthrough summary { padding: 10px 12px; cursor: pointer; color: var(--muted); font-size: 12px; font-weight: 600; }
+    .walkthrough-body { padding: 0 12px 12px; }
+    .walkthrough-tabs { display: flex; gap: 5px; flex-wrap: wrap; margin-bottom: 10px; }
+    .walkthrough-tab[aria-pressed="true"] { border-color: var(--teal); color: var(--teal); background: var(--white); }
+    .walkthrough-description { color: var(--muted); font-size: 11px; }
+    .walkthrough-steps { display: flex; gap: 6px; flex-wrap: wrap; }
+    .walkthrough-steps .done { border-color: var(--green); color: var(--green); }
+    .state-readout { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--muted); font: 10px/1.5 var(--mono); }
+    .state-readout strong { color: var(--ink); font-weight: 400; }
+    .toast { position: fixed; right: 18px; bottom: 18px; z-index: 40; max-width: min(400px, calc(100vw - 36px)); padding: 10px 13px; border: 1px solid var(--teal); border-radius: 4px; background: var(--white); color: var(--teal); font-size: 12px; box-shadow: 0 4px 16px rgba(30,27,23,.08); }
+    .footer { border-top: 1px solid var(--line); background: var(--paper-low); }
+    .footer-inner { max-width: 1280px; margin: auto; padding: 18px 24px; display: flex; justify-content: space-between; gap: 16px; color: var(--muted); font-size: 11px; }
+    .footer-inner span:last-child { font-family: var(--mono); }
+    .hidden { display: none !important; }
+    @media (max-width: 1180px) {
+      .workbench-grid { grid-template-columns: 180px minmax(320px, .9fr) minmax(380px, 1.1fr); }
+      .example-grid { grid-template-columns: 1fr 1fr; }
+      .principle-grid { grid-template-columns: 1fr 1fr; }
+      .principle:nth-child(2) { border-right: 0; }
+      .principle:nth-child(-n+2) { border-bottom: 1px solid var(--line); }
+    }
+    @media (max-width: 980px) {
+      .hero-grid { grid-template-columns: 1fr; gap: 32px; }
+      .hero-specimen { max-width: 680px; }
+      .workbench-grid { grid-template-columns: 180px minmax(0, 1fr); }
+      .right-stack { grid-column: 1 / -1; }
+      .graph-canvas { height: 390px; }
+      .nav { display: none; }
+    }
+    @media (max-width: 680px) {
+      .topbar-inner { padding: 9px 14px; gap: 8px; }
+      .version, .local-pill { display: none; }
+      .page { padding: 0 16px; }
+      .prototype-note-inner { padding: 8px 14px; display: block; }
+      .prototype-note strong { display: block; margin-bottom: 3px; }
+      .hero { padding-top: 36px; }
+      .specimen-body { grid-template-columns: 1fr; }
+      .specimen-code { border-right: 0; border-bottom: 1px solid var(--line); }
+      .principle-grid, .example-grid, .guide-cards { grid-template-columns: 1fr; }
+      .principle { border-right: 0; border-bottom: 1px solid var(--line); }
+      .principle:last-child { border-bottom: 0; }
+      .guide-layout { grid-template-columns: 1fr; }
+      .guide-index { position: static; }
+      .workbench-page { padding: 10px 10px 20px; }
+      .workbench-heading { align-items: start; flex-direction: column; }
+      .workbench-actions { justify-content: start; }
+      .workbench-grid { grid-template-columns: 1fr; }
+      .library { max-height: 210px; overflow-y: auto; }
+      .library-section { padding: 8px; }
+      .model-list { grid-template-columns: 1fr 1fr; }
+      .editor-panel { min-height: 560px; }
+      .editor-wrap, .source-editor { min-height: 380px; }
+      .right-stack { grid-column: auto; }
+      .panel-header { flex-wrap: wrap; }
+      .graph-canvas { height: 340px; }
+      .footer-inner { flex-direction: column; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to content</a>
+  <div id="app"><p style="padding:24px">Loading the browser-local FSP engine…</p></div>
+  <input id="file-input" class="hidden" type="file" accept=".fsp,.lts,.txt" aria-label="Import FSP file">
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <noscript>This prototype needs JavaScript to compile FSP locally in your browser.</noscript>
+  <script>"use strict";
+var LTSA = (() => {
+  var __defProp = Object.defineProperty;
+  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+  var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
+  var __copyProps = (to, from, except, desc) => {
+    if (from && typeof from === "object" || typeof from === "function") {
+      for (let key of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key) && key !== except)
+          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    }
+    return to;
+  };
+  var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+  // prototype/engine-entry.ts
+  var engine_entry_exports = {};
+  __export(engine_entry_exports, {
+    checkAssertion: () => checkAssertion,
+    checkLivelock: () => checkLivelock,
+    checkProgress: () => checkProgress,
+    checkSafety: () => checkSafety,
+    checkStarvation: () => checkStarvation,
+    compile: () => compile,
+    determinize: () => determinize,
+    minimize: () => minimize
+  });
+
+  // src/syntax.ts
+  var FspError = class extends Error {
+    constructor(message, token) {
+      super(message);
+      this.token = token;
+    }
+    token;
+  };
+  function lex(source) {
+    const pattern = /\s+|\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|"(?:[^"\\\r\n]|\\.)*"|'[A-Za-z_][\w]*|0[xX][a-fA-F\d]+|\d+|[A-Za-z_][\w]*|<->|->|\.\.|\|\||&&|==|!=|<=|>=|<<|>>|::|<>|\[\]|[()[\]{}.,;:=|+*/%\-!~<>&^\\@#?]/y;
+    const tokens = [];
+    while (pattern.lastIndex < source.length) {
+      const offset = pattern.lastIndex;
+      const match = pattern.exec(source);
+      if (!match || source.startsWith("/*", offset) && !match[0].endsWith("*/")) {
+        const text2 = source[offset];
+        throw new FspError(`Unexpected character ${JSON.stringify(text2)}`, { text: text2, kind: "symbol", offset });
+      }
+      const text = match[0];
+      if (/^\s|^\/[/\*]/.test(text)) continue;
+      const kind = /^\d/.test(text) ? "number" : /^[A-Za-z_]/.test(text) ? "identifier" : text.startsWith("'") ? "quoted" : text.startsWith('"') ? "string" : "symbol";
+      tokens.push({ text, kind, offset });
+    }
+    tokens.push({ text: "", kind: "eof", offset: source.length });
+    return tokens;
+  }
+  function upper(token) {
+    return token.kind === "identifier" && /^[A-Z]/.test(token.text);
+  }
+  var precedence = /* @__PURE__ */ new Map([
+    ["||", 1],
+    ["&&", 2],
+    ["|", 3],
+    ["^", 4],
+    ["&", 5],
+    ["==", 6],
+    ["!=", 6],
+    ["<", 7],
+    [">", 7],
+    ["<=", 7],
+    [">=", 7],
+    ["<<", 8],
+    [">>", 8],
+    ["+", 9],
+    ["-", 9],
+    ["*", 10],
+    ["/", 10],
+    ["%", 10]
+  ]);
+  var keywords = /* @__PURE__ */ new Set([
+    "const",
+    "range",
+    "set",
+    "progress",
+    "menu",
+    "animation",
+    "fluent",
+    "assert",
+    "constraint",
+    "import",
+    "if",
+    "then",
+    "else",
+    "when",
+    "forall",
+    "exists",
+    "compose",
+    "minimal",
+    "deterministic",
+    "property",
+    "initially"
+  ]);
+  var flags = /* @__PURE__ */ new Set(["compose", "minimal", "deterministic", "property"]);
+  var isDefinitionFlag = (text) => flags.has(text);
+  var formulaPrecedence = /* @__PURE__ */ new Map([["<->", 1], ["->", 2], ["||", 3], ["&&", 4], ["U", 5], ["W", 5], ["R", 5]]);
+  function parse(source) {
+    return new Parser(lex(source)).program();
+  }
+  var Parser = class {
+    constructor(tokens) {
+      this.tokens = tokens;
+    }
+    tokens;
+    cursor = 0;
+    model = {
+      constants: /* @__PURE__ */ new Map(),
+      ranges: /* @__PURE__ */ new Map(),
+      sets: /* @__PURE__ */ new Map(),
+      definitions: /* @__PURE__ */ new Map(),
+      progress: /* @__PURE__ */ new Map(),
+      fluents: /* @__PURE__ */ new Map(),
+      assertions: /* @__PURE__ */ new Map()
+    };
+    get current() {
+      return this.tokens[this.cursor];
+    }
+    take(text) {
+      if (this.current.text !== text) return false;
+      this.cursor++;
+      return true;
+    }
+    expect(text) {
+      if (!this.take(text)) throw new FspError(`Expected '${text}'`, this.current);
+    }
+    name() {
+      const token = this.current;
+      if (!upper(token)) throw new FspError("Expected a process, state, or declaration name", token);
+      this.cursor++;
+      return token;
+    }
+    list(read, delimiter = ",") {
+      const items = [read()];
+      while (this.take(delimiter)) items.push(read());
+      return items;
+    }
+    store(map, name, value) {
+      if (map.has(name.text)) throw new FspError(`Duplicate definition '${name.text}'`, name);
+      map.set(name.text, value);
+    }
+    program() {
+      while (this.current.kind !== "eof") {
+        const declaration = this.current;
+        switch (declaration.text) {
+          case "const": {
+            this.cursor++;
+            const name = this.name();
+            this.expect("=");
+            this.store(this.model.constants, name, this.expression(8));
+            break;
+          }
+          case "range": {
+            this.cursor++;
+            const name = this.name();
+            this.expect("=");
+            const lower = this.expression(8);
+            this.expect("..");
+            this.store(this.model.ranges, name, { token: name, lower, upper: this.expression(8) });
+            break;
+          }
+          case "set": {
+            this.cursor++;
+            const name = this.name();
+            this.expect("=");
+            this.store(this.model.sets, name, [this.labelSet()]);
+            break;
+          }
+          case "progress": {
+            this.cursor++;
+            const name = this.name();
+            const domains = this.domains();
+            this.expect("=");
+            const condition = this.take("if") ? this.label() : void 0;
+            if (condition) this.expect("then");
+            this.store(this.model.progress, name, { name, domains, condition, actions: this.label() });
+            break;
+          }
+          case "menu":
+            this.cursor++;
+            this.name();
+            this.expect("=");
+            this.label();
+            break;
+          case "fluent": {
+            this.cursor++;
+            const name = this.name();
+            const domains = this.domains();
+            this.expect("=");
+            this.expect("<");
+            const starts = this.label();
+            this.expect(",");
+            const ends = this.label();
+            this.expect(">");
+            const initially = this.take("initially") ? this.expression(9) : void 0;
+            this.store(this.model.fluents, name, { name, domains, starts, ends, initially });
+            break;
+          }
+          case "assert":
+            this.cursor++;
+            this.assertion();
+            break;
+          default: {
+            const definition = this.definition();
+            this.store(this.model.definitions, definition.name, definition);
+          }
+        }
+      }
+      return this.model;
+    }
+    assertion() {
+      const name = this.name();
+      this.expect("=");
+      this.store(this.model.assertions, name, this.formula());
+      if (this.take("+")) this.label();
+    }
+    formula(minimum = 1) {
+      let left = this.formulaAtom();
+      for (let level = formulaPrecedence.get(this.current.text) ?? 0; level >= minimum; level = formulaPrecedence.get(this.current.text) ?? 0) {
+        const operation = this.tokens[this.cursor++].text;
+        left = { kind: "binary", operation, left, right: this.formula(level + (operation === "->" ? 0 : 1)) };
+      }
+      return left;
+    }
+    formulaAtom() {
+      const token = this.current;
+      switch (token.text) {
+        case "!":
+        case "<>":
+        case "[]":
+        case "X":
+          this.cursor++;
+          return { kind: "unary", operation: token.text, body: this.formulaAtom() };
+        case "forall":
+        case "exists":
+          this.cursor++;
+          return { kind: "quantifier", every: token.text === "forall", domains: this.domains(), body: this.formulaAtom() };
+        case "(": {
+          this.cursor++;
+          const together = this.formula();
+          this.expect(")");
+          return together;
+        }
+        default:
+          if (upper(token)) {
+            this.cursor++;
+            return { kind: "atom", name: token, indices: this.domains() };
+          }
+          return { kind: "atom", name: token, indices: [], action: this.label() };
+      }
+    }
+    definition() {
+      const modifiers = /* @__PURE__ */ new Set();
+      while (isDefinitionFlag(this.current.text)) modifiers.add(this.tokens[this.cursor++].text);
+      const composite = this.take("||");
+      const name = this.name();
+      const parameters = this.take("(") ? this.list(() => {
+        const name2 = this.name();
+        this.expect("=");
+        return { name: name2, value: this.expression() };
+      }) : [];
+      if (parameters.length) this.expect(")");
+      const base = { name, parameters, flags: modifiers };
+      if (composite) {
+        this.expect("=");
+        const body = this.composite();
+        const high = this.take("<<");
+        const priority = high || this.take(">>") ? { high, labels: this.label() } : void 0;
+        const visibility2 = this.visibility();
+        this.expect(".");
+        return { ...base, kind: "composite", body, priority, visibility: visibility2 };
+      }
+      const states = [this.stateDefinition(name)];
+      while (this.take(",")) states.push(this.stateDefinition(this.name()));
+      const additions = this.take("+") ? [this.labelSet(false)] : void 0;
+      const relabel = this.take("/") ? this.relabels() : void 0;
+      const visibility = this.visibility();
+      this.expect(".");
+      return { ...base, kind: "process", states, additions, relabel, visibility };
+    }
+    visibility() {
+      const expose = this.take("@");
+      if (!expose && !this.take("\\")) return;
+      return { expose, labels: this.label() };
+    }
+    relabels() {
+      this.expect("{");
+      const rules = this.list(() => {
+        if (this.take("forall")) return { kind: "forall", domains: this.domains(), rules: this.relabels() };
+        const to = this.label();
+        this.expect("/");
+        return { kind: "pair", to, from: this.label() };
+      });
+      this.expect("}");
+      return rules;
+    }
+    stateDefinition(name) {
+      const accepting = this.take("@");
+      const indices = this.take(".") || this.current.text === "[" ? this.label() : void 0;
+      this.expect("=");
+      return { name, accepting, indices, expression: this.state() };
+    }
+    state() {
+      if (this.take("if")) {
+        const condition = this.expression();
+        this.expect("then");
+        const yes = this.state();
+        return { kind: "if", condition, yes, no: this.take("else") ? this.state() : void 0 };
+      }
+      if (this.take("(")) {
+        const branches = this.list(() => this.branch(), "|");
+        this.expect(")");
+        return { kind: "choice", branches };
+      }
+      const sequence = [];
+      let name = this.name();
+      while (this.current.text === "(" || this.current.text === ";") {
+        sequence.push({ name, args: this.args() });
+        this.expect(";");
+        name = this.name();
+      }
+      const indices = [];
+      while (this.take("[")) {
+        indices.push(this.expression());
+        this.expect("]");
+      }
+      return { kind: "reference", name, indices, sequence };
+    }
+    branch() {
+      const guard = this.take("when") ? this.expression() : void 0;
+      const action = this.label();
+      this.expect("->");
+      const next = this.startsLabel() ? { kind: "choice", branches: [this.branch()] } : this.state();
+      return { guard, action, next };
+    }
+    args() {
+      if (!this.take("(")) return;
+      const args = this.list(() => this.expression());
+      this.expect(")");
+      return args;
+    }
+    composite() {
+      if (this.take("if")) {
+        const condition = this.expression();
+        this.expect("then");
+        const yes = this.composite();
+        return { kind: "if", condition, yes, no: this.take("else") ? this.composite() : void 0 };
+      }
+      if (this.take("forall")) return { kind: "forall", domains: this.domains(), body: this.composite() };
+      let prefix;
+      let access;
+      if (this.startsLabel()) {
+        const labels = this.label();
+        if (this.take("::")) {
+          access = labels;
+          if (this.startsLabel()) {
+            prefix = this.label();
+            this.expect(":");
+          }
+        } else {
+          this.expect(":");
+          prefix = labels;
+        }
+      }
+      let part;
+      if (this.take("(")) {
+        const children = this.current.text === ")" ? [] : this.list(() => this.composite(), "||");
+        this.expect(")");
+        part = { kind: "group", children, prefix, access };
+      } else {
+        part = { kind: "call", name: this.name(), args: this.args(), prefix, access };
+      }
+      return { ...part, relabel: this.take("/") ? this.relabels() : void 0 };
+    }
+    startsLabel(ahead = 0) {
+      const token = this.tokens[this.cursor + ahead];
+      return token.text === "{" || token.text === "[" || this.model.sets.has(token.text) || token.kind === "identifier" && !upper(token) && !keywords.has(token.text);
+    }
+    label() {
+      const parts = [];
+      do {
+        const token = this.current;
+        if (token.text === "[") {
+          parts.push({ kind: "domain", domain: this.domain() });
+        } else if (token.text === "{" || this.model.sets.has(token.text)) {
+          parts.push(this.labelSet());
+        } else if (this.startsLabel()) {
+          if (token.text === "tau") throw new FspError("'tau' is reserved for internal actions", token);
+          this.cursor++;
+          parts.push({ kind: "text", token });
+        } else {
+          throw new FspError("Expected an action label", token);
+        }
+        if (this.current.text === "." && this.startsLabel(1)) this.cursor++;
+        else if (this.current.text !== "[") break;
+      } while (true);
+      return parts;
+    }
+    labelSet(allowDifference = true) {
+      const token = this.current;
+      if (!this.take("{")) {
+        const labels2 = this.model.sets.get(token.text);
+        if (!labels2) throw new FspError("Expected a set of action labels", token);
+        this.cursor++;
+        return { kind: "set", token, labels: [labels2], except: allowDifference ? this.setDifference() : void 0 };
+      }
+      const labels = this.current.text === "}" ? [] : this.list(() => this.label());
+      this.expect("}");
+      return { kind: "set", token, labels, except: allowDifference ? this.setDifference() : void 0 };
+    }
+    setDifference() {
+      if (this.current.text === "\\" && (this.tokens[this.cursor + 1].text === "{" || this.model.sets.has(this.tokens[this.cursor + 1].text))) {
+        this.cursor++;
+        return [this.labelSet()];
+      }
+    }
+    domains() {
+      const domains = [];
+      while (this.current.text === "[") domains.push(this.domain());
+      return domains;
+    }
+    domain() {
+      const token = this.current;
+      this.expect("[");
+      let variable;
+      if (this.current.kind === "identifier" && !upper(this.current) && this.tokens[this.cursor + 1].text === ":") {
+        variable = this.tokens[this.cursor].text;
+        this.cursor += 2;
+      }
+      const named = this.model.ranges.get(this.current.text);
+      let body;
+      if (named) {
+        this.cursor++;
+        body = named;
+      } else if (this.current.text === "{" || this.model.sets.has(this.current.text)) {
+        body = { labels: [this.labelSet()] };
+      } else {
+        const lower = this.expression();
+        body = { lower, upper: this.take("..") ? this.expression() : void 0 };
+      }
+      this.expect("]");
+      return { ...body, token, variable };
+    }
+    expression(minimum = 1) {
+      let left = this.operand();
+      for (let level = precedence.get(this.current.text) ?? 0; level >= minimum; level = precedence.get(this.current.text) ?? 0) {
+        const token = this.tokens[this.cursor++];
+        left = { kind: "binary", token, left, right: this.expression(level + 1) };
+      }
+      return left;
+    }
+    operand() {
+      const token = this.tokens[this.cursor++];
+      switch (token.text) {
+        case "+":
+        case "-":
+        case "!":
+        case "~":
+          return { kind: "unary", token, operand: this.operand() };
+        case "(": {
+          const expr = this.expression();
+          this.expect(")");
+          return expr;
+        }
+        case "#":
+          return { kind: "labels", token, label: this.label(), operation: "size" };
+        case "@": {
+          this.expect("(");
+          const label = this.label();
+          this.expect(",");
+          const index = this.expression();
+          this.expect(")");
+          return { kind: "labels", token, label, operation: "select", index };
+        }
+      }
+      if (token.kind === "number") return { kind: "literal", token, value: Number(token.text) | 0 };
+      if (token.kind === "quoted") return { kind: "literal", token, value: token.text.slice(1) };
+      if (token.kind === "identifier" && !keywords.has(token.text)) return { kind: "variable", token };
+      throw new FspError("Expected an expression", token);
+    }
+  };
+
+  // src/expressions.ts
+  function integer(value, token) {
+    if (typeof value === "number") return value;
+    if (/^-?\d+$/.test(value)) return Number(value) | 0;
+    throw new FspError(`Expected an integer, got '${value}'`, token);
+  }
+  var Expressions = class {
+    constants = /* @__PURE__ */ new Map();
+    constructor(program) {
+      for (const [name, expression] of program.constants) {
+        this.constants.set(name, this.value(expression, this.constants));
+      }
+    }
+    truth(expr, env) {
+      return integer(this.value(expr, env), expr.token) !== 0;
+    }
+    value(expr, env) {
+      switch (expr.kind) {
+        case "literal":
+          return expr.value;
+        case "variable": {
+          const value = env.get(expr.token.text) ?? this.constants.get(expr.token.text);
+          if (value === void 0) throw new FspError(`Unknown constant or variable '${expr.token.text}'`, expr.token);
+          return value;
+        }
+        case "labels": {
+          const items = [...new Set(Array.from(this.labels(expr.label, env), (item) => item.text))];
+          if (expr.operation === "size") return items.length;
+          const index = expr.index ? integer(this.value(expr.index, env), expr.index.token) : 0;
+          if (items[index] === void 0) throw new FspError("Action-set index out of bounds", expr.token);
+          return items[index];
+        }
+        case "unary": {
+          const value = integer(this.value(expr.operand, env), expr.token);
+          switch (expr.token.text) {
+            case "-":
+              return -value | 0;
+            case "!":
+              return value === 0 ? 1 : 0;
+            case "~":
+              return ~value;
+            default:
+              return value;
+          }
+        }
+        case "binary": {
+          const { token } = expr;
+          const left = this.value(expr.left, env);
+          const right = this.value(expr.right, env);
+          if (token.text === "==") return Number(String(left) === String(right));
+          if (token.text === "!=") return Number(String(left) !== String(right));
+          const a = integer(left, token);
+          const b = integer(right, token);
+          switch (token.text) {
+            case "+":
+              return a + b | 0;
+            case "-":
+              return a - b | 0;
+            case "*":
+              return Math.imul(a, b);
+            case "/":
+            case "%":
+              if (b === 0) throw new FspError("Division by zero", token);
+              return (token.text === "/" ? a / b : a % b) | 0;
+            case "<":
+              return Number(a < b);
+            case ">":
+              return Number(a > b);
+            case "<=":
+              return Number(a <= b);
+            case ">=":
+              return Number(a >= b);
+            case "&&":
+              return Number(a !== 0 && b !== 0);
+            case "||":
+              return Number(a !== 0 || b !== 0);
+            case "|":
+              return a | b;
+            case "&":
+              return a & b;
+            case "^":
+              return a ^ b;
+            case "<<":
+              return a << b;
+            case ">>":
+              return a >> b;
+            default:
+              throw new FspError(`Unknown operator '${token.text}'`, token);
+          }
+        }
+      }
+    }
+    *iterate(domains, env) {
+      yield* this.labels(domains.map((domain) => ({ kind: "domain", domain })), env);
+    }
+    *labels(label, env, index = 0, prefix = "") {
+      if (index === label.length) {
+        yield { text: prefix, env };
+        return;
+      }
+      for (const value of this.part(label[index], env)) {
+        const text = prefix.length ? `${prefix}.${value.text}` : value.text;
+        yield* this.labels(label, value.env, index + 1, text);
+      }
+    }
+    *part(part, env) {
+      if (part.kind === "text") {
+        yield { text: part.token.text, env };
+        return;
+      }
+      if (part.kind === "set") {
+        const excluded = new Set(part.except && [...this.labels(part.except, env)].map((item) => item.text));
+        const seen = /* @__PURE__ */ new Set();
+        for (const label of part.labels) {
+          for (const { text } of this.labels(label, env)) {
+            if (seen.has(text) || excluded.has(text)) continue;
+            seen.add(text);
+            yield { text, env };
+          }
+        }
+        return;
+      }
+      const { domain } = part;
+      for (const value of this.values(domain, env)) {
+        const bindings = domain.variable ? new Map(env).set(domain.variable, value) : env;
+        yield { text: String(value), env: bindings };
+      }
+    }
+    *values(domain, env) {
+      if (domain.labels) {
+        for (const { text } of this.labels(domain.labels, env)) yield text;
+        return;
+      }
+      const lower = this.value(domain.lower, env);
+      if (!domain.upper) {
+        yield lower;
+        return;
+      }
+      const start = integer(lower, domain.token);
+      const end = integer(this.value(domain.upper, env), domain.token);
+      if (start > end) throw new FspError(`Empty range ${start}..${end}`, domain.token);
+      if (end - start > 1e6) throw new FspError("Range exceeds the expansion limit", domain.token);
+      for (let value = start; value <= end; value++) yield value;
+    }
+  };
+
+  // src/graph.ts
+  var TAU = "tau";
+  function outgoing(lts) {
+    const edges = lts.states.map(() => []);
+    for (const edge of lts.transitions) edges[edge.from].push(edge);
+    return edges;
+  }
+  function reachable(lts) {
+    const edges = outgoing(lts);
+    const oldIds = [lts.initial];
+    const ids = /* @__PURE__ */ new Map([[lts.initial, 0]]);
+    const transitions = [];
+    for (const from of oldIds) {
+      const seen = /* @__PURE__ */ new Set();
+      for (const edge of edges[from]) {
+        if (!ids.has(edge.to)) {
+          ids.set(edge.to, oldIds.length);
+          oldIds.push(edge.to);
+        }
+        const key = JSON.stringify([edge.action, edge.to]);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        transitions.push({ from: ids.get(from), action: edge.action, to: ids.get(edge.to) });
+      }
+    }
+    return {
+      ...lts,
+      initial: 0,
+      states: oldIds.map((oldId, id) => ({ id, kind: lts.states[oldId].kind })),
+      transitions
+    };
+  }
+
+  // src/transform.ts
+  var GraphLimitError = class extends RangeError {
+  };
+  function minimize(input) {
+    return minimizeComposition(reachable(input));
+  }
+  function minimizeSequential(input) {
+    return quotient(input);
+  }
+  function minimizeComposition(input) {
+    let graph = input;
+    while (graph.transitions.some((edge) => edge.action === TAU)) {
+      const transitions = graph.transitions.filter((edge) => edge.action !== TAU || edge.from !== edge.to);
+      const edges = outgoing({ ...graph, transitions });
+      const bypass = edges.map((steps, state) => state !== graph.initial && graph.states[state].kind === "normal" && steps.some((step) => step.action === TAU) && steps.every((step) => step.action === TAU || step.action.startsWith("@")));
+      const next = reachable({ ...graph, transitions: transitions.flatMap((edge) => bypass[edge.to] && !bypass[edge.from] ? edges[edge.to].filter((step) => step.action === TAU).map((step) => ({ ...edge, to: step.to })) : [edge]) });
+      const reduced = next.states.length < graph.states.length;
+      graph = next;
+      if (!reduced) break;
+    }
+    return quotient(graph);
+  }
+  function closures(graph, edges) {
+    return graph.states.map(({ id }) => {
+      const queue = [id];
+      const added = new Set(queue);
+      for (const state of queue) {
+        for (const edge of edges[state]) {
+          if (edge.action !== TAU || added.has(edge.to)) continue;
+          added.add(edge.to);
+          queue.push(edge.to);
+        }
+      }
+      return queue;
+    });
+  }
+  function quotient(graph) {
+    const edges = outgoing(graph);
+    const hasTau = graph.transitions.some((edge) => edge.action === TAU);
+    const closure = hasTau ? closures(graph, edges) : void 0;
+    const observed = closure ? closure.map((states2, from) => {
+      const steps = [];
+      for (const state of states2) {
+        steps.push({ from, action: TAU, to: state });
+        for (const edge of edges[state]) {
+          if (edge.action === TAU) continue;
+          for (const to of closure[edge.to]) steps.push({ from, action: edge.action, to });
+        }
+      }
+      return steps;
+    }) : edges;
+    const accepting = closure ? closure.map((group) => group.some((state) => graph.states[state].kind === "end")) : graph.states.map((state) => state.kind === "end");
+    let classes = graph.states.map(({ id, kind }) => kind === "error" ? 2 : accepting[id] ? 1 : 0);
+    let count = new Set(classes).size;
+    while (true) {
+      const groups = /* @__PURE__ */ new Map();
+      classes = classes.map((previous, state) => {
+        const steps = [...new Set(observed[state].map((edge) => JSON.stringify([edge.action, classes[edge.to]])))].sort();
+        const signature = JSON.stringify([previous, steps]);
+        const found = groups.get(signature);
+        if (found !== void 0) return found;
+        groups.set(signature, groups.size);
+        return groups.size - 1;
+      });
+      if (count === groups.size) break;
+      count = groups.size;
+    }
+    const states = Array.from({ length: count }, (_, id) => ({ id, kind: "normal" }));
+    for (const state of graph.states) {
+      if (state.kind !== "normal") states[classes[state.id]] = { id: classes[state.id], kind: state.kind };
+    }
+    const transitions = graph.transitions.flatMap((edge) => {
+      const from = classes[edge.from];
+      const to = classes[edge.to];
+      return from === to && edge.action === TAU ? [] : [{ from, action: edge.action, to }];
+    });
+    return reachable({ ...graph, states, transitions, initial: classes[graph.initial] });
+  }
+  function determinize(input) {
+    const graph = reachable(input);
+    const edges = outgoing(graph);
+    if (edges.every((steps) => !steps.some((edge) => edge.action === TAU) && new Set(steps.map((edge) => edge.action)).size === steps.length)) return graph;
+    const closure = closures(graph, edges);
+    const subsets = [];
+    const states = [];
+    const transitions = [];
+    const ids = /* @__PURE__ */ new Map();
+    function register(subset) {
+      const group = [...new Set(Array.from(subset).flatMap((state) => closure[state]))].sort((a, b) => a - b);
+      const kind = group.some((state) => graph.states[state].kind === "error") ? "error" : group.some((state) => graph.states[state].kind === "end") ? "end" : "normal";
+      const key = kind === "error" ? "error" : group.join(",");
+      const present = ids.get(key);
+      if (present !== void 0) return present;
+      if (states.length >= 5e5) throw new GraphLimitError("Determinization exceeds the state limit");
+      const id = states.length;
+      ids.set(key, id);
+      subsets.push(group);
+      states.push({ id, kind });
+      return id;
+    }
+    register([graph.initial]);
+    for (const [from, group] of subsets.entries()) {
+      if (states[from].kind === "error") continue;
+      const actions = /* @__PURE__ */ new Map();
+      for (const state of group) {
+        for (const edge of edges[state]) {
+          if (edge.action === TAU) continue;
+          const targets = actions.get(edge.action) ?? /* @__PURE__ */ new Set();
+          targets.add(edge.to);
+          actions.set(edge.action, targets);
+        }
+      }
+      for (const [action, targets] of actions) transitions.push({ from, action, to: register(targets) });
+    }
+    return quotient({ ...graph, states, transitions });
+  }
+
+  // src/checks.ts
+  function search(initial, edges, match) {
+    const pending = [initial];
+    const previous = /* @__PURE__ */ new Map([[initial, void 0]]);
+    for (const state of pending) {
+      if (match(state)) {
+        const trace = [];
+        for (let step = previous.get(state); step; step = previous.get(step.from)) trace.push(step);
+        return { state, trace: trace.reverse() };
+      }
+      for (const edge of edges[state]) {
+        if (previous.has(edge.to)) continue;
+        previous.set(edge.to, edge);
+        pending.push(edge.to);
+      }
+    }
+  }
+  function checkSafety(lts) {
+    const edges = outgoing(lts);
+    const result = search(lts.initial, edges, (state) => lts.states[state].kind === "error" || lts.states[state].kind === "normal" && edges[state].length === 0);
+    if (!result) return { kind: "safe" };
+    return { kind: lts.states[result.state].kind === "error" ? "error" : "deadlock", ...result };
+  }
+  function components(edges) {
+    const incoming = edges.map(() => []);
+    for (const list of edges) for (const edge of list) incoming[edge.to].push(edge.from);
+    const seen = new Uint8Array(edges.length);
+    const ordered = [];
+    for (let start = 0; start < edges.length; start++) {
+      if (seen[start]) continue;
+      const stack = [{ state: start, next: 0 }];
+      seen[start] = 1;
+      while (stack.length) {
+        const item = stack[stack.length - 1];
+        const edge = edges[item.state][item.next++];
+        if (!edge) {
+          ordered.push(stack.pop().state);
+        } else if (!seen[edge.to]) {
+          seen[edge.to] = 1;
+          stack.push({ state: edge.to, next: 0 });
+        }
+      }
+    }
+    const result = [];
+    for (let index = ordered.length - 1; index >= 0; index--) {
+      const state = ordered[index];
+      if (!seen[state]) continue;
+      const part = [state];
+      seen[state] = 0;
+      for (const next of part) {
+        for (const predecessor of incoming[next]) {
+          if (!seen[predecessor]) continue;
+          seen[predecessor] = 0;
+          part.push(predecessor);
+        }
+      }
+      result.push(part);
+    }
+    return result;
+  }
+  function witness(initial, graph, cycleGraph, component, edge) {
+    const prefix = search(initial, graph, (state) => state === edge.from);
+    if (!prefix) return;
+    const within = cycleGraph.map((list, state) => component.has(state) ? list.filter((step) => component.has(step.to)) : []);
+    const back = search(edge.to, within, (state) => state === edge.from);
+    if (back) return { prefix: prefix.trace, cycle: [edge, ...back.trace] };
+  }
+  function checkProgress(lts, properties) {
+    const edges = outgoing(lts);
+    const checks = properties?.length ? properties : lts.alphabet.map((action) => ({ name: action, actions: [action], condition: void 0 }));
+    const violations = [];
+    for (const group of components(edges)) {
+      const ids = new Set(group);
+      const steps = group.flatMap((state) => edges[state]);
+      if (!steps.length || steps.some((edge) => !ids.has(edge.to))) continue;
+      const alphabet = new Set(steps.map((edge) => edge.action));
+      for (const { name, actions, condition } of checks) {
+        if (actions.some((action) => alphabet.has(action))) continue;
+        const example = condition ? steps.find((edge) => condition.includes(edge.action)) : steps[0];
+        if (!example) continue;
+        const walk = witness(lts.initial, edges, edges, ids, example);
+        if (walk) violations.push({ property: name, ...walk });
+      }
+    }
+    return violations;
+  }
+  function firstReachableCycle(lts, candidateEdges) {
+    const edges = outgoing(lts);
+    for (const group of components(candidateEdges)) {
+      const ids = new Set(group);
+      const edge = group.flatMap((state) => candidateEdges[state]).find((step) => ids.has(step.to));
+      if (!edge) continue;
+      const walk = witness(lts.initial, edges, candidateEdges, ids, edge);
+      if (walk) return walk;
+    }
+  }
+  function checkLivelock(lts) {
+    const silent = outgoing(lts).map((list) => list.filter((edge) => edge.action === TAU));
+    return firstReachableCycle(lts, silent);
+  }
+  function checkStarvation(lts, actions) {
+    const sought = new Set(actions);
+    const avoiding = outgoing(lts).map((list) => list.filter((edge) => !sought.has(edge.action)));
+    return firstReachableCycle(lts, avoiding);
+  }
+
+  // src/ltl.ts
+  var FormulaTable = class {
+    nodes = [{ kind: "false" }, { kind: "true" }];
+    ids = new Map(this.nodes.map((node, id) => [JSON.stringify(node), id]));
+    add(node) {
+      const key = JSON.stringify(node);
+      const existing = this.ids.get(key);
+      if (existing !== void 0) return existing;
+      const id = this.nodes.length;
+      this.ids.set(key, id);
+      this.nodes.push(node);
+      return id;
+    }
+    binary(kind, left, right) {
+      if (left === right) return left;
+      if (kind === "and" || kind === "or") {
+        const absorbing = kind === "and" ? 0 : 1;
+        if (left === absorbing || right === absorbing) return absorbing;
+        if (left === 1 - absorbing) return right;
+        if (right === 1 - absorbing) return left;
+      }
+      return this.add({ kind, left, right });
+    }
+  };
+  function bindAssertions(program, expressions) {
+    const propositions = [];
+    const ids = /* @__PURE__ */ new Map();
+    const labels = (label, env) => new Set(Array.from(expressions.labels(label, env), (item) => item.text));
+    const bind = (key, make) => {
+      const existing = ids.get(key);
+      if (existing !== void 0) return existing;
+      const id = propositions.length;
+      ids.set(key, id);
+      propositions.push(make());
+      return id;
+    };
+    const fluents = /* @__PURE__ */ new Map();
+    for (const { name, domains, starts, ends, initially } of program.fluents.values()) {
+      for (const { text, env } of expressions.iterate(domains, expressions.constants)) {
+        const key = text ? `${name.text}.${text}` : name.text;
+        const on = labels(starts, env);
+        const off = labels(ends, env);
+        if ([...on].some((action) => off.has(action))) throw new FspError(`Fluent '${key}' has overlapping start and end actions`, name);
+        fluents.set(key, bind(`fluent:${key}`, () => ({
+          kind: "fluent",
+          starts: on,
+          ends: off,
+          initially: initially ? expressions.truth(initially, env) : false
+        })));
+      }
+    }
+    const table = new FormulaTable();
+    const pending = /* @__PURE__ */ new Set();
+    const literal = (proposition, positive) => table.add({ kind: "atom", proposition, positive });
+    function formula(syntax, env, positive) {
+      const select = (every, terms) => {
+        const operator = every === positive ? "and" : "or";
+        let value = operator === "and" ? 1 : 0;
+        for (const term of terms) value = table.binary(operator, value, term);
+        return value;
+      };
+      if (syntax.kind === "quantifier") {
+        const terms = Array.from(expressions.iterate(syntax.domains, env), (item) => formula(syntax.body, item.env, positive));
+        return select(syntax.every, terms);
+      }
+      if (syntax.kind === "atom") {
+        const { name } = syntax;
+        if (syntax.action) {
+          const starts = labels(syntax.action, env);
+          const key = JSON.stringify([...starts].sort());
+          return literal(bind(`action:${key}`, () => ({ kind: "action", starts, ends: /* @__PURE__ */ new Set(), initially: false })), positive);
+        }
+        if (name.text === "TRUE" || name.text === "FALSE") return Number(name.text === "TRUE" === positive);
+        if (syntax.indices.length || fluents.has(name.text)) {
+          const members = Array.from(expressions.iterate(syntax.indices, env), ({ text }) => {
+            const key = text ? `${name.text}.${text}` : name.text;
+            const id = fluents.get(key);
+            if (id === void 0) throw new FspError(`Unknown fluent '${key}'`, name);
+            return literal(id, positive);
+          });
+          return select(false, members);
+        }
+        const assertion = program.assertions.get(name.text);
+        if (!assertion) throw new FspError(`Unknown fluent or assertion '${name.text}'`, name);
+        if (pending.has(name.text)) throw new FspError(`Recursive assertion '${name.text}'`, name);
+        pending.add(name.text);
+        const result = formula(assertion, expressions.constants, positive);
+        pending.delete(name.text);
+        return result;
+      }
+      if (syntax.kind === "unary") {
+        const body = formula(syntax.body, env, syntax.operation === "!" ? !positive : positive);
+        if (syntax.operation === "!") return body;
+        if (syntax.operation === "X") return table.add({ kind: "next", body });
+        return syntax.operation === "<>" === positive ? table.binary("until", 1, body) : table.binary("release", 0, body);
+      }
+      const left = (polarity = positive) => formula(syntax.left, env, polarity);
+      const right = (polarity = positive) => formula(syntax.right, env, polarity);
+      switch (syntax.operation) {
+        case "&&":
+          return table.binary(positive ? "and" : "or", left(), right());
+        case "||":
+          return table.binary(positive ? "or" : "and", left(), right());
+        case "->":
+          return table.binary(positive ? "or" : "and", left(!positive), right());
+        case "<->":
+          return table.binary("or", table.binary("and", left(true), right(positive)), table.binary("and", left(false), right(!positive)));
+        case "U":
+          return table.binary(positive ? "until" : "release", left(), right());
+        case "R":
+          return table.binary(positive ? "release" : "until", left(), right());
+        case "W":
+          return table.binary(
+            positive ? "or" : "and",
+            table.binary(positive ? "until" : "release", left(), right()),
+            table.binary(positive ? "release" : "until", positive ? 0 : 1, left())
+          );
+        default:
+          throw new Error("Unknown LTL operator");
+      }
+    }
+    return Object.fromEntries(Array.from(program.assertions, ([name, syntax]) => [name, {
+      propositions,
+      nodes: table.nodes,
+      negatedFormula: formula(syntax, expressions.constants, false)
+    }]));
+  }
+  function* expand(nodes, formula, valuation) {
+    const pending = [{ todo: [...formula], seen: /* @__PURE__ */ new Set(), next: /* @__PURE__ */ new Set(), postponed: /* @__PURE__ */ new Set() }];
+    for (const branch of pending) {
+      let valid = true;
+      while (branch.todo.length) {
+        const id = branch.todo.pop();
+        if (branch.seen.has(id)) continue;
+        branch.seen.add(id);
+        const node = nodes[id];
+        const alternative = () => {
+          const copy = { todo: [...branch.todo], seen: new Set(branch.seen), next: new Set(branch.next), postponed: new Set(branch.postponed) };
+          pending.push(copy);
+          return copy;
+        };
+        switch (node.kind) {
+          case "false":
+            valid = false;
+            break;
+          case "true":
+            break;
+          case "atom":
+            valid = !!(valuation & 1n << BigInt(node.proposition)) === node.positive;
+            break;
+          case "next":
+            branch.next.add(node.body);
+            break;
+          case "and":
+            branch.todo.push(node.left, node.right);
+            break;
+          case "or":
+            alternative().todo.push(node.right);
+            branch.todo.push(node.left);
+            break;
+          case "until": {
+            const later = alternative();
+            later.todo.push(node.left);
+            later.next.add(id);
+            later.postponed.add(id);
+            branch.todo.push(node.right);
+            break;
+          }
+          case "release":
+            alternative().todo.push(node.right, node.left);
+            branch.todo.push(node.right);
+            branch.next.add(id);
+            break;
+        }
+        if (!valid) break;
+      }
+      if (valid) yield { next: [...branch.next].sort((a, b) => a - b), postponed: branch.postponed };
+    }
+  }
+  function checkAssertion(lts, assertion, { fairChoice = true } = {}) {
+    const { nodes, propositions, negatedFormula } = assertion;
+    const edges = outgoing(lts);
+    const masks = /* @__PURE__ */ new Map();
+    const mask = (action) => {
+      let entry = masks.get(action);
+      if (!entry) {
+        entry = { on: 0n, off: 0n };
+        for (const [index, prop] of propositions.entries()) {
+          const bit = 1n << BigInt(index);
+          if (prop.starts.has(action)) entry.on |= bit;
+          else if (prop.kind === "action" || prop.ends.has(action)) entry.off |= bit;
+        }
+        masks.set(action, entry);
+      }
+      return entry;
+    };
+    const initial = propositions.reduce((bits, prop, index) => prop.initially ? bits | 1n << BigInt(index) : bits, 0n);
+    const obligations = nodes.flatMap((node, id) => node.kind === "until" ? [id] : []);
+    const conditions = /* @__PURE__ */ new Map();
+    const tableau = [[]];
+    const states = [{ id: 0, model: lts.initial, valuation: initial, next: [negatedFormula] }];
+    const registered = /* @__PURE__ */ new Map();
+    function advance(from, model, valuation, pending, step) {
+      const key = `${valuation}:${pending.join(",")}`;
+      let expansions = conditions.get(key);
+      if (!expansions) {
+        expansions = [...expand(nodes, pending, valuation)];
+        conditions.set(key, expansions);
+      }
+      for (const { next, postponed } of expansions) {
+        const stateKey = `${model}:${valuation}:${next.join(",")}`;
+        let to = registered.get(stateKey);
+        if (to === void 0) {
+          if (states.length >= 5e5) return false;
+          to = states.length;
+          registered.set(stateKey, to);
+          states.push({ id: to, model, valuation, next: [...next] });
+          tableau.push([]);
+        }
+        tableau[from].push({ from, to, action: step?.action ?? "", step, postponed });
+      }
+      return true;
+    }
+    if (!advance(0, lts.initial, initial, [negatedFormula])) return { kind: "inconclusive", reason: "state-limit" };
+    for (const { id, model, valuation, next } of states) {
+      if (id === 0) continue;
+      if (!edges[model].length && !advance(id, model, valuation, next)) return { kind: "inconclusive", reason: "state-limit" };
+      for (const step of edges[model]) {
+        const { on, off } = mask(step.action);
+        if (!advance(id, step.to, valuation & ~off | on, next, step)) return { kind: "inconclusive", reason: "state-limit" };
+      }
+    }
+    for (const group of components(tableau)) {
+      const members = new Set(group);
+      const internal = group.flatMap((state) => tableau[state].filter((step) => members.has(step.to)));
+      if (!internal.length) continue;
+      const required = obligations.map((until) => internal.find((edge) => !edge.postponed.has(until)));
+      if (required.some((edge) => edge === void 0)) continue;
+      const fairEdges = [];
+      if (fairChoice) {
+        const realizations = new Map(internal.flatMap((edge) => edge.step ? [[edge.step, edge]] : []));
+        const projected = new Set(group.map((id) => states[id].model));
+        const fair = [...projected].every((state) => edges[state].every((step) => {
+          const representative = realizations.get(step);
+          if (!representative) return false;
+          fairEdges.push(representative);
+          return true;
+        }));
+        if (!fair) continue;
+      }
+      const cycleEdges = [.../* @__PURE__ */ new Set([...required.filter((edge) => edge !== void 0), ...fairEdges])];
+      if (!cycleEdges.length) cycleEdges.push(internal[0]);
+      const anchor = cycleEdges[0].from;
+      const within = tableau.map((list, state) => members.has(state) ? list.filter((step) => members.has(step.to)) : []);
+      const cycle = [];
+      let current = anchor;
+      for (const edge of cycleEdges) {
+        cycle.push(...search(current, within, (state) => state === edge.from).trace, edge);
+        current = edge.to;
+      }
+      cycle.push(...search(current, within, (state) => state === anchor).trace);
+      const prefix = search(0, tableau, (state) => state === anchor).trace;
+      const project = (steps) => steps.flatMap((step) => step.step ?? []);
+      const loop = project(cycle);
+      return { kind: "violation", prefix: project(prefix), cycle: loop, stuttering: loop.length === 0 };
+    }
+    return { kind: "satisfied" };
+  }
+
+  // src/compiler.ts
+  var graphLimit = 5e5;
+  var emptyEnv = /* @__PURE__ */ new Map();
+  function matches(action, prefix) {
+    return action === prefix || action.startsWith(`${prefix}.`);
+  }
+  function changeActions(graph, change) {
+    return {
+      ...graph,
+      alphabet: [...new Set(graph.alphabet.flatMap(change))].filter((action) => action !== TAU).sort(),
+      transitions: graph.transitions.flatMap((edge) => edge.action === TAU ? [edge] : change(edge.action).map((action) => ({ ...edge, action })))
+    };
+  }
+  var Compiler = class {
+    constructor(program) {
+      this.program = program;
+      this.expressions = new Expressions(program);
+    }
+    program;
+    warnings = [];
+    expressions;
+    instances = /* @__PURE__ */ new Map();
+    compiling = /* @__PURE__ */ new Set();
+    compile(target) {
+      const definition = this.program.definitions.get(target);
+      const graphs = this.instance(definition);
+      return graphs.length === 1 ? { ...graphs[0], name: target } : this.product(target, graphs, definition.name);
+    }
+    progress() {
+      return [...this.program.progress.values()].flatMap((property) => Array.from(this.expressions.iterate(property.domains, emptyEnv), ({ text, env }) => ({
+        name: text ? `${property.name.text}.${text}` : property.name.text,
+        actions: this.actions(property.actions, env),
+        condition: property.condition && this.actions(property.condition, env)
+      })));
+    }
+    assertions() {
+      return bindAssertions(this.program, this.expressions);
+    }
+    instance(definition, args) {
+      const { name, parameters } = definition;
+      const key = JSON.stringify([name.text, args]);
+      const cached = this.instances.get(key);
+      if (cached) return cached;
+      if (args && args.length !== parameters.length) throw new FspError(`Expected ${parameters.length} arguments to '${name.text}'`, name);
+      if (this.compiling.has(key) || this.compiling.size >= 256) {
+        throw new FspError(`Unbounded recursive instantiation of '${name.text}'`, name);
+      }
+      const env = new Map(parameters.map(({ name: name2, value }, index) => [name2.text, args?.[index] ?? this.expressions.value(value, emptyEnv)]));
+      const instanceName = args ? `${name.text}(${args.join(",")})` : name.text;
+      this.compiling.add(key);
+      try {
+        let graphs;
+        if (definition.kind === "process") {
+          let graph = this.sequential(definition, instanceName, env);
+          graph = this.modify(graph, definition, env);
+          graphs = [this.applyFlags(graph, definition)];
+        } else {
+          graphs = this.composite(definition.body, env);
+          if (definition.flags.size || definition.priority || definition.visibility) {
+            const labels = definition.priority && this.actions(definition.priority.labels, env);
+            const priority = definition.priority && { high: definition.priority.high, labels };
+            let graph = this.product(instanceName, graphs, name, priority);
+            graph = this.modify(graph, definition, env);
+            graphs = [this.applyFlags(graph, definition)];
+          }
+        }
+        this.instances.set(key, graphs);
+        return graphs;
+      } finally {
+        this.compiling.delete(key);
+      }
+    }
+    resolve(call, env) {
+      const definition = this.program.definitions.get(call.name.text);
+      if (!definition) throw new FspError(`Unknown process '${call.name.text}'`, call.name);
+      return this.instance(definition, call.args?.map((arg) => this.expressions.value(arg, env)));
+    }
+    sequential(definition, name, params) {
+      const { expressions } = this;
+      const explicit = /* @__PURE__ */ new Map();
+      const alphabet = /* @__PURE__ */ new Set();
+      const states = [];
+      const transitions = [];
+      const ids = /* @__PURE__ */ new Map();
+      const pending = [];
+      const reported = /* @__PURE__ */ new Set();
+      const resolvedStates = /* @__PURE__ */ new Map();
+      const resolutionInProgress = /* @__PURE__ */ new Set();
+      const stop = { kind: "stop", key: "stop" };
+      const end = { kind: "end", key: "end" };
+      const error = { kind: "error", key: "error" };
+      for (const state of definition.states) {
+        if (["STOP", "END", "ERROR"].includes(state.name.text)) throw new FspError("Reserved state name", state.name);
+        const entries = state.indices ? expressions.labels(state.indices, params) : [{ text: "", env: params }];
+        for (const { text, env } of entries) {
+          const key = text ? `${state.name.text}.${text}` : state.name.text;
+          if (explicit.has(key)) throw new FspError(`Duplicate state '${key}'`, state.name);
+          if (explicit.size >= graphLimit) throw new FspError("State definition exceeds the expansion limit", state.name);
+          explicit.set(key, { env, expression: state.expression, accepting: state.accepting ? `@${name}` : void 0 });
+        }
+      }
+      function register(destination) {
+        const existing = ids.get(destination.key);
+        if (existing !== void 0) return existing;
+        if (states.length >= graphLimit) throw new FspError("Process exceeds the state limit", definition.name);
+        const id = states.length;
+        ids.set(destination.key, id);
+        pending.push(destination);
+        const kind = destination.kind === "error" || destination.kind === "end" ? destination.kind : "normal";
+        states.push({ id, kind });
+        return id;
+      }
+      const resolveState = (key, token) => {
+        if (key === "STOP") return stop;
+        if (key === "END") return end;
+        if (key === "ERROR") return error;
+        const cached = resolvedStates.get(key);
+        if (cached) return cached;
+        const state = explicit.get(key);
+        if (!state) {
+          const location = `${token.offset}:${key}`;
+          if (!reported.has(location)) {
+            reported.add(location);
+            this.warnings.push({ message: `Undefined state '${key}' is treated as ERROR`, offset: token.offset, length: token.text.length });
+          }
+          return error;
+        }
+        if (resolutionInProgress.has(key)) throw new FspError(`Unguarded reference to '${key}'`, token);
+        resolutionInProgress.add(key);
+        const result = destinationForExpression(state.expression, state.env, `state:${key}`, state.accepting);
+        resolutionInProgress.delete(key);
+        resolvedStates.set(key, result);
+        return result;
+      };
+      const sequenceSteps = /* @__PURE__ */ new Map();
+      const sequenceIds = /* @__PURE__ */ new Map();
+      const insertSequence = (graph, state, next) => {
+        if (graph.states[state].kind === "end") return next.resolve();
+        if (graph.states[state].kind === "error") return error;
+        if (!sequenceIds.has(graph)) {
+          sequenceIds.set(graph, sequenceIds.size);
+          sequenceSteps.set(graph, outgoing(graph));
+          for (const action of graph.alphabet) alphabet.add(action);
+        }
+        return { kind: "sequence", key: `seq:${sequenceIds.get(graph)}:${state}:${next.key}`, graph, state, next };
+      };
+      const destinationForExpression = (expression, env, key, accepting) => {
+        switch (expression.kind) {
+          case "if": {
+            const branch = expressions.truth(expression.condition, env) ? expression.yes : expression.no;
+            return branch ? destinationForExpression(branch, env, key, accepting) : stop;
+          }
+          case "choice":
+            return { kind: "normal", key, env, choice: expression, accepting };
+          case "reference": {
+            const lookup = [expression.name.text, ...expression.indices.map((index) => expressions.value(index, env))].join(".");
+            let target = { key: `ref:${lookup}`, resolve: () => resolveState(lookup, expression.name) };
+            for (let index = expression.sequence.length - 1; index >= 0; index--) {
+              const call = expression.sequence[index];
+              const graphs = this.resolve(call, env);
+              const graph = graphs.length === 1 ? graphs[0] : this.product(call.name.text, graphs, call.name);
+              if (!graph.states.some((state) => state.kind === "end")) throw new FspError(`Process '${call.name.text}' does not terminate with END`, call.name);
+              const tail = target;
+              const instance = insertSequence(graph, graph.initial, tail);
+              target = { key: instance.key, resolve: () => instance };
+            }
+            return target.resolve();
+          }
+        }
+      };
+      const initial = resolveState(definition.name.text, definition.name);
+      if (initial.kind === "error") {
+        states.push({ id: 0, kind: "normal" });
+        transitions.push({ from: 0, action: TAU, to: register(error) });
+      } else register(initial);
+      for (const key of explicit.keys()) register(resolveState(key, definition.name));
+      for (const state of pending) {
+        const from = ids.get(state.key);
+        const add = (action, next) => {
+          if (action !== TAU) alphabet.add(action);
+          transitions.push({ from, action, to: register(next) });
+        };
+        if (state.kind === "sequence") {
+          for (const { action, to } of sequenceSteps.get(state.graph)[state.state]) add(action, insertSequence(state.graph, to, state.next));
+        } else if (state.kind === "normal") {
+          let step = 0;
+          for (const branch of state.choice.branches) {
+            if (branch.guard && !expressions.truth(branch.guard, state.env)) continue;
+            for (const { text, env } of expressions.labels(branch.action, state.env)) {
+              add(text, destinationForExpression(branch.next, env, `edge:${from}:${step++}`));
+            }
+          }
+          if (state.accepting) add(state.accepting, state);
+        }
+      }
+      if (definition.additions) for (const action of this.actions(definition.additions, params)) alphabet.add(action);
+      return { name, initial: 0, states, transitions, alphabet: [...alphabet].sort() };
+    }
+    actions(label, env) {
+      return [...new Set(Array.from(this.expressions.labels(label, env), ({ text }) => text))];
+    }
+    relabelRules(rules, env, result = /* @__PURE__ */ new Map()) {
+      for (const rule of rules) {
+        if (rule.kind === "forall") {
+          for (const match of this.expressions.iterate(rule.domains, env)) this.relabelRules(rule.rules, match.env, result);
+        } else {
+          for (const replacement of this.expressions.labels(rule.to, env)) {
+            for (const old of this.actions(rule.from, replacement.env)) {
+              const replacements = result.get(old) ?? /* @__PURE__ */ new Set();
+              replacements.add(replacement.text);
+              result.set(old, replacements);
+            }
+          }
+        }
+      }
+      return result;
+    }
+    relabeler(rules, env) {
+      const replacements = this.relabelRules(rules, env);
+      return (action) => {
+        let prefix = action;
+        while (true) {
+          const labels = replacements.get(prefix);
+          if (labels) return Array.from(labels, (label) => label + action.slice(prefix.length));
+          const end = prefix.lastIndexOf(".");
+          if (end === -1) return [action];
+          prefix = prefix.slice(0, end);
+        }
+      };
+    }
+    modify(graph, modifiers, env) {
+      if (modifiers.relabel) graph = changeActions(graph, this.relabeler(modifiers.relabel, env));
+      if (modifiers.visibility) {
+        const { labels, expose } = modifiers.visibility;
+        const selected = this.actions(labels, env);
+        graph = changeActions(graph, (action) => selected.some((label) => matches(action, label)) === expose ? [action] : [TAU]);
+      }
+      return reachable(graph);
+    }
+    applyFlags(graph, definition) {
+      const compound = definition.kind === "composite";
+      try {
+        if (definition.flags.has("deterministic") || compound && definition.flags.has("property")) graph = determinize(graph);
+        else if (definition.flags.has("minimal")) graph = compound ? minimize(graph) : minimizeSequential(graph);
+      } catch (error) {
+        if (!(error instanceof GraphLimitError)) throw error;
+        throw new FspError(error.message, definition.name);
+      }
+      if (definition.flags.has("property")) {
+        const transitions = [...graph.transitions];
+        const states = [...graph.states];
+        let error = states.find((state) => state.kind === "error")?.id;
+        for (const [from, edges] of outgoing(graph).entries()) {
+          if (states[from].kind === "error") continue;
+          const available = new Set(edges.map((edge) => edge.action));
+          if (available.size !== edges.length || available.has(TAU)) throw new FspError("Property processes must be deterministic and have no internal actions", definition.name);
+          for (const action of graph.alphabet) {
+            if (available.has(action)) continue;
+            if (error === void 0) {
+              error = states.length;
+              states.push({ id: error, kind: "error" });
+            }
+            transitions.push({ from, action, to: error });
+          }
+        }
+        graph = reachable({ ...graph, states, transitions });
+      }
+      return graph;
+    }
+    composite(expression, env) {
+      if (expression.kind === "if") {
+        const branch = this.expressions.truth(expression.condition, env) ? expression.yes : expression.no;
+        return branch ? this.composite(branch, env) : [];
+      }
+      if (expression.kind === "forall") {
+        const graphs2 = [];
+        for (const binding of this.expressions.iterate(expression.domains, env)) {
+          graphs2.push(...this.composite(expression.body, binding.env));
+          if (graphs2.length > graphLimit) throw new FspError("Composition exceeds the process limit", expression.domains[0].token);
+        }
+        return graphs2;
+      }
+      const direct = (bindings) => expression.kind === "group" ? expression.children.flatMap((child) => this.composite(child, bindings)) : this.resolve(expression, bindings);
+      let graphs = expression.prefix ? Array.from(this.expressions.labels(expression.prefix, env), ({ text, env: bindings }) => direct(bindings).map((graph) => changeActions(graph, (action) => [`${text}.${action}`]))).flat() : direct(env);
+      if (expression.access) {
+        const accessors = this.actions(expression.access, env);
+        graphs = graphs.map((graph) => changeActions(graph, (action) => accessors.map((prefix) => `${prefix}.${action}`)));
+      }
+      if (expression.relabel) {
+        const change = this.relabeler(expression.relabel, env);
+        if (expression.kind === "call" && graphs.length > 1) {
+          const owners = /* @__PURE__ */ new Map();
+          const collision = [...new Set(graphs.flatMap((graph) => graph.alphabet))].some((action) => change(action).some((label) => {
+            const owner = owners.get(label);
+            owners.set(label, action);
+            return owner !== void 0 && owner !== action;
+          }));
+          if (collision) graphs = [this.product(expression.name.text, graphs, expression.name)];
+        }
+        graphs = graphs.map((graph) => reachable(changeActions(graph, change)));
+      }
+      return graphs;
+    }
+    product(name, graphs, marker, priority) {
+      const states = [];
+      const transitions = [];
+      const tuples = [];
+      const ids = /* @__PURE__ */ new Map();
+      const edges = graphs.map((graph) => outgoing(graph).map((list) => {
+        const actions = /* @__PURE__ */ new Map();
+        for (const edge of list) {
+          const targets = actions.get(edge.action) ?? [];
+          targets.push(edge.to);
+          actions.set(edge.action, targets);
+        }
+        return actions;
+      }));
+      const participants = /* @__PURE__ */ new Map();
+      for (const [index, graph] of graphs.entries()) {
+        for (const action of graph.alphabet) {
+          const members = participants.get(action) ?? [];
+          members.push(index);
+          participants.set(action, members);
+        }
+      }
+      const alphabet = [...participants.keys()].sort();
+      const terminates = graphs.map((graph) => graph.states.some((state) => state.kind === "end"));
+      const terminatingAlphabet = new Set(graphs.flatMap((graph, index) => terminates[index] ? graph.alphabet : []));
+      const canTerminate = terminates.some(Boolean) && graphs.every((graph, index) => terminates[index] || graph.alphabet.every((action) => terminatingAlphabet.has(action)));
+      const register = (tuple) => {
+        const kind = tuple.some((id2, index) => graphs[index].states[id2].kind === "error") ? "error" : canTerminate && tuple.every((id2, index) => !terminates[index] || graphs[index].states[id2].kind === "end") ? "end" : "normal";
+        const key = kind === "error" ? "error" : tuple.join(",");
+        const present = ids.get(key);
+        if (present !== void 0) return present;
+        if (states.length >= graphLimit) throw new FspError("Composition exceeds the state limit", marker);
+        const id = states.length;
+        tuples.push(tuple);
+        states.push({ id, kind });
+        ids.set(key, id);
+        return id;
+      };
+      register(graphs.map((graph) => graph.initial));
+      for (const [from, tuple] of tuples.entries()) {
+        if (states[from].kind === "error") continue;
+        const active = tuple.map((state, index) => edges[index][state]);
+        const candidates = new Set(active.flatMap((actions) => [...actions.keys()]));
+        const enabled = [...candidates].filter((action) => action === TAU || participants.get(action).every((index) => active[index].has(action)));
+        const isHigh = (action) => action.startsWith("@") || (action === TAU ? !priority?.high : priority.labels.some((label) => matches(action, label)) === priority.high);
+        const chosen = priority && enabled.some((action) => !action.startsWith("@") && isHigh(action)) ? enabled.filter(isHigh) : enabled;
+        if (chosen.length && states[from].kind === "end") states[from] = { id: from, kind: "normal" };
+        for (const action of chosen) {
+          if (action === TAU) {
+            for (const [index, local] of active.entries()) {
+              for (const to of local.get(TAU) ?? []) {
+                const next = [...tuple];
+                next[index] = to;
+                transitions.push({ from, action, to: register(next) });
+              }
+            }
+          } else {
+            const members = participants.get(action);
+            const next = [...tuple];
+            const combine = (offset) => {
+              if (offset === members.length) {
+                transitions.push({ from, action, to: register([...next]) });
+                return;
+              }
+              const index = members[offset];
+              for (const to of active[index].get(action)) {
+                next[index] = to;
+                combine(offset + 1);
+              }
+            };
+            combine(0);
+          }
+        }
+      }
+      const end = states.find((state) => state.kind === "end")?.id;
+      const merged = end === void 0 || !states.some((state) => state.kind === "end" && state.id !== end) ? transitions : transitions.map((edge) => states[edge.to].kind === "end" ? { ...edge, to: end } : edge);
+      return reachable({ name, initial: 0, alphabet, states, transitions: merged });
+    }
+  };
+
+  // src/index.ts
+  function compile(source, target) {
+    try {
+      const program = parse(source);
+      const targets = [...program.definitions.keys()];
+      const selected = target ?? [...program.definitions.values()].find((definition) => definition.kind === "composite")?.name.text ?? targets[0];
+      if (selected === void 0 || !program.definitions.has(selected)) {
+        return { ok: false, diagnostics: [{ message: selected ? `Unknown target '${selected}'` : "No process definitions", offset: 0, length: 0 }] };
+      }
+      const compiler = new Compiler(program);
+      return {
+        ok: true,
+        lts: compiler.compile(selected),
+        targets,
+        diagnostics: compiler.warnings,
+        progress: compiler.progress(),
+        assertions: compiler.assertions()
+      };
+    } catch (error) {
+      if (!(error instanceof FspError)) throw error;
+      return { ok: false, diagnostics: [{ message: error.message, offset: error.token.offset, length: error.token.text.length }] };
+    }
+  }
+  return __toCommonJS(engine_entry_exports);
+})();
+</script>
+  <script>(() => {
+  'use strict';
+
+  const Engine = globalThis.LTSA;
+  const STORAGE_KEY = 'ltsa-ts-workbench-prototype-v1';
+
+  const EXAMPLES = [
+    {
+      id: 'switch', name: 'Action prefix', fileName: 'switch.fsp', target: 'SWITCH',
+      summary: 'A repeating switch with a clean termination branch.',
+      concepts: 'Prefix · choice · recursion · END',
+      source: `// Actions change state; recursion repeats behaviour.\nSWITCH = (on -> off -> SWITCH\n        | power -> END).\n`,
+    },
+    {
+      id: 'buffer', name: 'Bounded buffer', fileName: 'bounded-buffer.fsp', target: 'BOUNDED_BUFFER',
+      summary: 'Guards keep a producer and consumer within a fixed capacity.',
+      concepts: 'const · range · when · composition',
+      source: `const Capacity = 2\nrange Slot = 0..Capacity\n\nBUFFER = COUNT[0],\nCOUNT[i:Slot] = (\n  when (i < Capacity) put -> COUNT[i+1]\n| when (i > 0) get -> COUNT[i-1]\n).\n\nPRODUCER = (put -> PRODUCER).\nCONSUMER = (get -> CONSUMER).\n\n||BOUNDED_BUFFER = (BUFFER || PRODUCER || CONSUMER).\nprogress SERVICE = {get}\n`,
+    },
+    {
+      id: 'workers', name: 'Indexed workers', fileName: 'indexed-workers.fsp', target: 'TEAM',
+      summary: 'Generate labelled instances and select behaviour with if.',
+      concepts: 'if · parameters · forall · labels',
+      source: `const WORKERS = 2\nrange Worker = 1..WORKERS\n\nTASK(ID=0) = if (ID == 0) then (lead -> TASK)\n                         else (work[ID] -> TASK).\n\n||TEAM = (forall [i:Worker] worker[i]:TASK(i)).\n`,
+    },
+    {
+      id: 'dining', name: 'Dining philosophers', fileName: 'dining-philosophers.fsp', target: 'DINING',
+      summary: 'Two philosophers can hold one fork each and deadlock.',
+      concepts: 'Synchronization · deadlock · witness',
+      source: `PHIL = (right.pick -> left.pick -> eat\n      -> left.put -> right.put -> PHIL).\nFORK = (pick -> put -> FORK).\n\n||DINING = (phil[1]:PHIL || phil[2]:PHIL\n  || {phil[1].left,phil[2].right}::FORK\n  || {phil[2].left,phil[1].right}::FORK).\n`,
+    },
+  ];
+
+  const WALKTHROUGHS = [
+    {
+      id: 'deadlock', name: 'Inspect a deadlock', reset: { type: 'OPEN_EXAMPLE', id: 'dining' },
+      description: 'Start from a bundled model, compile it, run safety analysis, and place its shortest deadlock trace on the trace tape.',
+      steps: [
+        { label: 'Load philosophers', action: { type: 'OPEN_EXAMPLE', id: 'dining' } },
+        { label: 'Compile FSP', action: { type: 'COMPILE' } },
+        { label: 'Check safety', action: { type: 'SET_CHECK', check: 'safety' }, then: { type: 'RUN_ANALYSIS' } },
+        { label: 'Show deadlock trace', action: { type: 'SHOW_WITNESS' } },
+      ],
+    },
+    {
+      id: 'invalid', name: 'Repair invalid FSP', reset: { type: 'OPEN_EXAMPLE', id: 'switch' },
+      description: 'See how an invalid edit replaces the graph with an exact source diagnostic, then restore the model and compile again.',
+      steps: [
+        { label: 'Load switch', action: { type: 'OPEN_EXAMPLE', id: 'switch' } },
+        { label: 'Introduce syntax error', action: { type: 'EDIT_SOURCE', source: 'SWITCH = (on -> ).\n' } },
+        { label: 'Compile invalid FSP', action: { type: 'COMPILE' } },
+        { label: 'Restore valid source', action: { type: 'EDIT_SOURCE', source: 'SWITCH = (on -> off -> SWITCH).\n' } },
+        { label: 'Compile repaired FSP', action: { type: 'COMPILE' } },
+      ],
+    },
+    {
+      id: 'local', name: 'Save an edited example', reset: { type: 'OPEN_EXAMPLE', id: 'buffer' },
+      description: 'Edit a bundled example without changing the original, save a browser-local copy, and reopen that copy from Local models.',
+      steps: [
+        { label: 'Load bounded buffer', action: { type: 'OPEN_EXAMPLE', id: 'buffer' } },
+        { label: 'Add a comment', action: { type: 'EDIT_SOURCE', append: '\n// My local variation\n' } },
+        { label: 'Save local copy', action: { type: 'SAVE_MODEL', id: 'walkthrough-copy', savedAt: 0 } },
+        { label: 'Reopen local copy', action: { type: 'OPEN_LOCAL', id: 'walkthrough-copy' } },
+      ],
+    },
+  ];
+
+  const escapeHtml = value => String(value).replace(/[&<>"']/g, character => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[character]);
+  const cloneTrace = () => ({ edges: [], cursor: 0, cycleStart: undefined, playing: false });
+
+  function sourceState(state, source, fileName, origin) {
+    return {
+      ...state, source, fileName, origin, stale: false, diagnostics: [], warnings: [],
+      original: undefined, graph: undefined, targets: [], selectedTarget: undefined,
+      progress: [], assertions: {}, analysis: undefined, selectedCheck: 'safety',
+      selectedAssertion: undefined, graphMode: 'original', trace: cloneTrace(), operationError: undefined,
+    };
+  }
+
+  function compileModel(state, target) {
+    let result;
+    try {
+      result = Engine.compile(state.source, target);
+    } catch (error) {
+      result = { ok: false, diagnostics: [{ message: error instanceof Error ? error.message : String(error), offset: 0, length: 0 }] };
+    }
+    if (!result.ok) {
+      return {
+        ...state, original: undefined, graph: undefined, targets: [], progress: [], assertions: {},
+        warnings: [], diagnostics: result.diagnostics, stale: false, analysis: undefined,
+        graphMode: 'original', trace: cloneTrace(), selectedAssertion: undefined, operationError: undefined,
+      };
+    }
+    const assertionNames = Object.keys(result.assertions);
+    const selectedCheck = state.selectedCheck === 'progress' && !result.progress.length
+      || state.selectedCheck === 'assertion' && !assertionNames.length ? 'safety' : state.selectedCheck;
+    return {
+      ...state, original: result.lts, graph: result.lts, targets: result.targets,
+      selectedTarget: result.lts.name, progress: result.progress, assertions: result.assertions,
+      warnings: result.diagnostics, diagnostics: [], stale: false, analysis: undefined,
+      selectedCheck, selectedAssertion: assertionNames.includes(state.selectedAssertion) ? state.selectedAssertion : assertionNames[0],
+      graphMode: 'original', trace: cloneTrace(), operationError: undefined, selectedState: result.lts.initial,
+    };
+  }
+
+  function initialState(persisted = {}) {
+    const example = EXAMPLES[0];
+    const localModels = Array.isArray(persisted.localModels) ? persisted.localModels.filter(model =>
+      model && typeof model.id === 'string' && typeof model.name === 'string' && typeof model.source === 'string') : [];
+    let state = {
+      view: 'home', source: example.source, fileName: example.fileName,
+      origin: { kind: 'example', id: example.id }, localModels, savedAt: persisted.savedAt,
+      stale: false, diagnostics: [], warnings: [], original: undefined, graph: undefined,
+      targets: [], selectedTarget: undefined, progress: [], assertions: {}, analysis: undefined,
+      selectedCheck: 'safety', selectedAssertion: undefined, fairChoice: true,
+      graphMode: 'original', trace: cloneTrace(), selectedState: 0, operationError: undefined,
+      walkthrough: { id: WALKTHROUGHS[0].id, index: 0 }, walkthroughOpen: false,
+    };
+    if (typeof persisted.source === 'string' && typeof persisted.fileName === 'string') {
+      state = {
+        ...state, source: persisted.source, fileName: persisted.fileName,
+        origin: persisted.origin?.kind === 'local' && localModels.some(model => model.id === persisted.origin.id)
+          ? { kind: 'local', id: persisted.origin.id }
+          : { kind: 'draft', id: 'restored' },
+      };
+    }
+    return compileModel(state, state.selectedTarget);
+  }
+
+  function currentState(state) {
+    if (!state.graph) return undefined;
+    let current = state.graph.initial;
+    for (const edge of state.trace.edges.slice(0, state.trace.cursor)) current = edge.to;
+    return current;
+  }
+
+  function analysisWitness(analysis) {
+    if (!analysis) return undefined;
+    const result = analysis.result;
+    if (analysis.check === 'safety' && result.kind !== 'safe') return { prefix: result.trace, cycle: [] };
+    if (analysis.check === 'progress' && result.length) return { prefix: result[0].prefix, cycle: result[0].cycle };
+    if (analysis.check === 'livelock' && result) return result;
+    if (analysis.check === 'assertion' && result.kind === 'violation') return result;
+  }
+
+  function reduce(state, action) {
+    switch (action.type) {
+      case 'SET_VIEW': return { ...state, view: action.view };
+      case 'OPEN_EXAMPLE': {
+        const example = EXAMPLES.find(item => item.id === action.id) ?? EXAMPLES[0];
+        return compileModel(sourceState(state, example.source, example.fileName, { kind: 'example', id: example.id }), example.target);
+      }
+      case 'OPEN_LOCAL': {
+        const model = state.localModels.find(item => item.id === action.id);
+        if (!model) return state;
+        return compileModel(sourceState(state, model.source, model.name, { kind: 'local', id: model.id }));
+      }
+      case 'NEW_FILE':
+        return compileModel(sourceState(state, 'PROCESS = (action -> PROCESS).\n', 'untitled.fsp', { kind: 'draft', id: 'new' }));
+      case 'IMPORT_FILE':
+        return compileModel(sourceState(state, action.source, action.fileName, { kind: 'draft', id: 'imported' }));
+      case 'EDIT_SOURCE': {
+        const source = action.append ? state.source + action.append : action.source;
+        return {
+          ...state, source, stale: Boolean(state.original), diagnostics: [], warnings: [], analysis: undefined,
+          operationError: undefined, trace: cloneTrace(), origin: state.origin.kind === 'example'
+            ? { ...state.origin, edited: true } : state.origin,
+        };
+      }
+      case 'RENAME': return { ...state, fileName: action.fileName };
+      case 'COMPILE': return compileModel(state, state.selectedTarget);
+      case 'SET_TARGET': return compileModel(state, action.target);
+      case 'SET_GRAPH_MODE': {
+        if (!state.original || state.stale) return state;
+        try {
+          const graph = action.mode === 'minimal' ? Engine.minimize(state.original)
+            : action.mode === 'deterministic' ? Engine.determinize(state.original) : state.original;
+          return { ...state, graph, graphMode: action.mode, trace: cloneTrace(), selectedState: graph.initial, operationError: undefined };
+        } catch (error) {
+          return { ...state, operationError: error instanceof Error ? error.message : String(error) };
+        }
+      }
+      case 'SELECT_STATE': return { ...state, selectedState: action.state };
+      case 'MANUAL_STEP': {
+        if (!state.graph || state.stale) return state;
+        const at = currentState(state);
+        const edge = state.graph.transitions.find(item => item.from === at && item.action === action.action && item.to === action.to);
+        if (!edge) return state;
+        const edges = [...state.trace.edges.slice(0, state.trace.cursor), edge];
+        return { ...state, trace: { edges, cursor: edges.length, cycleStart: undefined, playing: false }, selectedState: edge.to };
+      }
+      case 'TRACE_SEEK': return { ...state, trace: { ...state.trace, cursor: Math.max(0, Math.min(action.cursor, state.trace.edges.length)), playing: false } };
+      case 'TRACE_BACK': return { ...state, trace: { ...state.trace, cursor: Math.max(0, state.trace.cursor - 1), playing: false } };
+      case 'TRACE_RESET': return { ...state, trace: { ...state.trace, cursor: 0, playing: false } };
+      case 'TRACE_STOP': return { ...state, trace: { ...state.trace, playing: false } };
+      case 'TRACE_PLAY': return { ...state, trace: { ...state.trace, playing: !state.trace.playing } };
+      case 'TRACE_NEXT': {
+        if (!state.graph || state.stale) return state;
+        if (state.trace.cursor < state.trace.edges.length) {
+          return { ...state, trace: { ...state.trace, cursor: state.trace.cursor + 1 } };
+        }
+        if (state.trace.cycleStart !== undefined && state.trace.edges.length) {
+          return { ...state, trace: { ...state.trace, cursor: state.trace.cycleStart + 1 } };
+        }
+        const at = currentState(state);
+        const edge = state.graph.transitions.find(item => item.from === at);
+        if (!edge) return { ...state, trace: { ...state.trace, playing: false } };
+        return { ...state, trace: { edges: [...state.trace.edges, edge], cursor: state.trace.cursor + 1, cycleStart: undefined, playing: state.trace.playing } };
+      }
+      case 'SET_CHECK': return { ...state, selectedCheck: action.check, analysis: undefined, trace: cloneTrace() };
+      case 'SET_ASSERTION': return { ...state, selectedAssertion: action.name, analysis: undefined, trace: cloneTrace() };
+      case 'TOGGLE_FAIR': return { ...state, fairChoice: !state.fairChoice, analysis: undefined, trace: cloneTrace() };
+      case 'RUN_ANALYSIS': {
+        if (!state.original || state.stale) return state;
+        try {
+          let result;
+          if (state.selectedCheck === 'safety') result = Engine.checkSafety(state.original);
+          else if (state.selectedCheck === 'progress') result = Engine.checkProgress(state.original, state.progress);
+          else if (state.selectedCheck === 'livelock') result = Engine.checkLivelock(state.original);
+          else result = Engine.checkAssertion(state.original, state.assertions[state.selectedAssertion], { fairChoice: state.fairChoice });
+          return { ...state, analysis: { check: state.selectedCheck, result }, trace: cloneTrace(), operationError: undefined };
+        } catch (error) {
+          return { ...state, operationError: error instanceof Error ? error.message : String(error) };
+        }
+      }
+      case 'SHOW_WITNESS': {
+        if (!state.original) return state;
+        const witness = analysisWitness(state.analysis);
+        if (!witness) return state;
+        return {
+          ...state, graph: state.original, graphMode: 'original', selectedState: state.original.initial,
+          trace: { edges: [...witness.prefix, ...witness.cycle], cursor: witness.prefix.length ? 0 : 0,
+            cycleStart: witness.cycle.length ? witness.prefix.length : undefined, playing: false },
+        };
+      }
+      case 'SAVE_MODEL': {
+        const existing = state.origin.kind === 'local' ? state.localModels.find(model => model.id === state.origin.id) : undefined;
+        const id = existing?.id ?? action.id ?? `model-${Date.now().toString(36)}`;
+        const name = state.fileName.trim() || 'untitled.fsp';
+        const model = { id, name, source: state.source, savedAt: action.savedAt ?? Date.now() };
+        const localModels = existing
+          ? state.localModels.map(item => item.id === id ? model : item)
+          : [model, ...state.localModels];
+        return { ...state, fileName: name, localModels, origin: { kind: 'local', id }, savedAt: model.savedAt };
+      }
+      case 'DELETE_LOCAL': {
+        const localModels = state.localModels.filter(model => model.id !== action.id);
+        return state.origin.kind === 'local' && state.origin.id === action.id
+          ? compileModel(sourceState({ ...state, localModels }, EXAMPLES[0].source, EXAMPLES[0].fileName, { kind: 'example', id: EXAMPLES[0].id }), EXAMPLES[0].target)
+          : { ...state, localModels };
+      }
+      case 'TOGGLE_WALKTHROUGH': return { ...state, walkthroughOpen: !state.walkthroughOpen };
+      case 'SELECT_WALKTHROUGH': return { ...state, walkthrough: { id: action.id, index: 0 } };
+      case 'ADVANCE_WALKTHROUGH': return { ...state, walkthrough: { ...state.walkthrough, index: state.walkthrough.index + 1 } };
+      default: return state;
+    }
+  }
+
+  function lineAndColumn(source, offset) {
+    const before = source.slice(0, offset);
+    const lines = before.split('\n');
+    return { line: lines.length, column: lines.at(-1).length + 1 };
+  }
+
+  function exampleStats(example) {
+    const compiled = Engine.compile(example.source, example.target);
+    if (!compiled.ok) return { states: 0, transitions: 0, kind: 'error', label: 'Invalid fixture' };
+    const safety = Engine.checkSafety(compiled.lts);
+    return {
+      states: compiled.lts.states.length, transitions: compiled.lts.transitions.length,
+      kind: safety.kind === 'safe' ? 'safe' : 'warning',
+      label: safety.kind === 'safe' ? 'Safe' : safety.kind === 'deadlock' ? 'Deadlock' : 'Safety violation',
+    };
+  }
+
+  function layoutGraph(lts) {
+    const outgoing = lts.states.map(() => []);
+    for (const edge of lts.transitions) outgoing[edge.from].push(edge);
+    const depth = Array(lts.states.length).fill(-1);
+    depth[lts.initial] = 0;
+    const queue = [lts.initial];
+    for (const from of queue) {
+      for (const edge of outgoing[from]) {
+        if (depth[edge.to] !== -1) continue;
+        depth[edge.to] = depth[from] + 1;
+        queue.push(edge.to);
+      }
+    }
+    const layers = [];
+    for (const state of lts.states) {
+      const layer = depth[state.id] < 0 ? 0 : depth[state.id];
+      (layers[layer] ??= []).push(state.id);
+    }
+    const positions = new Map();
+    const xGap = 155;
+    const yGap = 76;
+    for (const [layer, states] of layers.entries()) {
+      for (const [index, id] of states.entries()) {
+        positions.set(id, { x: 70 + layer * xGap, y: 52 + index * yGap + (Math.max(...layers.map(group => group.length)) - states.length) * yGap / 2 });
+      }
+    }
+    return {
+      positions, width: Math.max(520, (layers.length - 1) * xGap + 140),
+      height: Math.max(290, Math.max(...layers.map(group => group.length)) * yGap + 55),
+    };
+  }
+
+  function graphSvg(state) {
+    const lts = state.graph;
+    const layout = layoutGraph(lts);
+    const current = currentState(state);
+    const visited = new Set([lts.initial]);
+    for (const edge of state.trace.edges.slice(0, state.trace.cursor)) visited.add(edge.to);
+    const active = state.trace.cursor ? state.trace.edges[state.trace.cursor - 1] : undefined;
+    const groups = new Map();
+    for (const edge of lts.transitions) {
+      const forward = edge.from <= edge.to;
+      const key = forward ? `${edge.from}:${edge.to}` : `${edge.to}:${edge.from}`;
+      const group = groups.get(key) ?? { from: forward ? edge.from : edge.to, to: forward ? edge.to : edge.from, edges: [] };
+      group.edges.push(edge);
+      groups.set(key, group);
+    }
+    const edgeMarkup = [];
+    for (const group of groups.values()) {
+      for (const edge of group.edges) {
+        const start = layout.positions.get(edge.from);
+        const end = layout.positions.get(edge.to);
+        const isActive = active && active.from === edge.from && active.to === edge.to && active.action === edge.action;
+        const reverse = lts.transitions.some(item => item.from === edge.to && item.to === edge.from);
+        let path;
+        let label;
+        if (edge.from === edge.to) {
+          path = `M ${start.x - 12} ${start.y - 15} C ${start.x - 38} ${start.y - 58}, ${start.x + 38} ${start.y - 58}, ${start.x + 12} ${start.y - 15}`;
+          label = { x: start.x, y: start.y - 54 };
+        } else {
+          const dx = end.x - start.x;
+          const dy = end.y - start.y;
+          const length = Math.max(1, Math.hypot(dx, dy));
+          const sx = start.x + dx / length * 23;
+          const sy = start.y + dy / length * 23;
+          const tx = end.x - dx / length * 23;
+          const ty = end.y - dy / length * 23;
+          const bend = reverse ? (edge.from < edge.to ? -24 : 24) : 0;
+          const cx = (sx + tx) / 2 - dy / length * bend;
+          const cy = (sy + ty) / 2 + dx / length * bend;
+          path = `M ${sx} ${sy} Q ${cx} ${cy} ${tx} ${ty}`;
+          label = { x: cx, y: cy - 5 };
+        }
+        edgeMarkup.push(`<path class="graph-edge${isActive ? ' active' : ''}" d="${path}"></path><text class="graph-edge-label${isActive ? ' active' : ''}" x="${label.x}" y="${label.y}" text-anchor="middle">${escapeHtml(edge.action)}</text>`);
+      }
+    }
+    const nodes = lts.states.map(item => {
+      const position = layout.positions.get(item.id);
+      const classes = ['graph-node', visited.has(item.id) ? 'visited' : '', current === item.id ? 'current' : '',
+        item.kind === 'error' ? 'error' : '', item.kind === 'end' ? 'end' : '', state.selectedState === item.id ? 'selected' : ''].filter(Boolean).join(' ');
+      return `<g class="${classes}" data-action="SELECT_STATE" data-state="${item.id}" tabindex="0" role="button" aria-label="State ${item.id}${item.kind === 'end' ? ', successful termination' : item.kind === 'error' ? ', error' : ''}"><circle cx="${position.x}" cy="${position.y}" r="20"></circle><text x="${position.x}" y="${position.y}">${item.id}</text></g>`;
+    }).join('');
+    const initial = layout.positions.get(lts.initial);
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${layout.width}" height="${layout.height}" viewBox="0 0 ${layout.width} ${layout.height}" role="img" aria-label="${escapeHtml(lts.name)} with ${lts.states.length} states and ${lts.transitions.length} transitions"><defs><marker id="lts-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#6e7977"></path></marker><marker id="lts-arrow-active" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#d97707"></path></marker></defs><path d="M ${initial.x - 46} ${initial.y} L ${initial.x - 25} ${initial.y}" stroke="#005c55" stroke-width="2" marker-end="url(#lts-arrow)"></path>${edgeMarkup.join('')}${nodes}</svg>`;
+  }
+
+  function icon(name) {
+    const paths = {
+      play: '<path d="M8 5v14l11-7z"/>',
+      pause: '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>',
+      back: '<path d="M15 5v14L4 12z"/>',
+      reset: '<path d="M4 11a8 8 0 1 1 2 6M4 11V5m0 6h6" fill="none" stroke="currentColor" stroke-width="2"/>',
+      save: '<path d="M5 3h12l3 3v15H4V3zm3 0v6h8V3M8 21v-7h8v7" fill="none" stroke="currentColor" stroke-width="1.7"/>',
+      plus: '<path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2"/>',
+      upload: '<path d="M12 16V3m-5 5 5-5 5 5M4 15v6h16v-6" fill="none" stroke="currentColor" stroke-width="1.8"/>',
+      download: '<path d="M12 3v13m-5-5 5 5 5-5M4 15v6h16v-6" fill="none" stroke="currentColor" stroke-width="1.8"/>',
+      code: '<path d="m8 6-6 6 6 6m8-12 6 6-6 6M14 3l-4 18" fill="none" stroke="currentColor" stroke-width="1.8"/>',
+    };
+    return `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">${paths[name] ?? paths.code}</svg>`;
+  }
+
+  function brand() {
+    return `<span class="brand-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="5" cy="12" r="2.5"/><circle cx="18" cy="5" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="m7.4 10.8 8.2-4.6m-8.2 7 8.2 4.6"/></svg></span><span>LTSA.ts</span><span class="version">workflow prototype</span>`;
+  }
+
+  function header(state) {
+    return `<header class="topbar"><div class="topbar-inner"><a class="brand" href="#home" aria-label="LTSA.ts home">${brand()}</a><nav class="nav" aria-label="Primary navigation"><a href="#home" ${state.view === 'home' ? 'aria-current="page"' : ''}>Overview</a><a href="#guide" ${state.view === 'guide' ? 'aria-current="page"' : ''}>FSP concepts</a><a href="#workbench" ${state.view === 'workbench' ? 'aria-current="page"' : ''}>Workbench</a></nav><div class="top-actions"><span class="local-pill"><span class="local-dot"></span><span id="storage-label">Local-first</span></span><a class="button button-primary" href="#workbench">${icon('code')} Launch workbench</a></div></div></header>`;
+  }
+
+  function prototypeNote() {
+    return `<div class="prototype-note"><div class="prototype-note-inner"><strong>Prototype question</strong><span>Can a learner open an example, edit and compile it, inspect a graph or witness, and restore their work without confusing bundled files with personal copies?</span></div></div>`;
+  }
+
+  function footer() {
+    return `<footer class="footer"><div class="footer-inner"><span>LTSA.ts — browser-native labelled transition system analysis.</span><span>Local-first · no Java · no server checking</span></div></footer>`;
+  }
+
+  function heroGraph() {
+    return `<svg viewBox="0 0 240 190" role="img" aria-label="A two-state switch cycle"><defs><marker id="hero-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 10 5 0 10z" fill="#6e7977"/></marker></defs><path class="inline-edge" d="M69 84 Q120 25 171 84"/><path class="inline-edge" d="M171 105 Q120 164 69 105"/><circle class="inline-state inline-state-current" cx="55" cy="95" r="24"/><circle class="inline-state" cx="185" cy="95" r="24"/><text class="inline-label" x="55" y="99" text-anchor="middle">0</text><text class="inline-label" x="185" y="99" text-anchor="middle">1</text><text class="inline-label" x="120" y="45" text-anchor="middle">on</text><text class="inline-label" x="120" y="153" text-anchor="middle">off</text></svg>`;
+  }
+
+  function homeView() {
+    const cards = EXAMPLES.map(example => {
+      const stats = exampleStats(example);
+      return `<article class="example-card"><div class="example-card-top"><h3>${escapeHtml(example.name)}</h3><span class="badge badge-${stats.kind}">${stats.label}</span></div><p>${escapeHtml(example.summary)}</p><code>${escapeHtml(example.concepts)}<br>${stats.states} states · ${stats.transitions} transitions</code><button class="button button-primary" data-action="OPEN_EXAMPLE" data-id="${example.id}">Open in workbench</button></article>`;
+    }).join('');
+    return `<section class="hero"><div class="page hero-grid"><div><p class="eyebrow">Process algebra → visible behaviour</p><h1>Verify concurrent systems in the browser.</h1><p class="lede">Write Finite State Processes, compile them into labelled transition systems, and follow the exact trace behind a deadlock or property violation. Everything runs locally.</p><div class="hero-actions"><a class="button button-primary" href="#workbench">${icon('code')} Compile an example</a><a class="button" href="#guide">Learn FSP concepts</a></div></div><div class="hero-specimen"><div class="specimen-head"><span>switch.fsp</span><span>2 states · 2 transitions</span></div><div class="specimen-body"><pre class="specimen-code">SWITCH = (
+  on -> off -> SWITCH
+).</pre><div class="specimen-graph">${heroGraph()}</div></div><div class="specimen-caption">state 0 —on→ state 1 —off→ state 0</div></div></div></section><section class="page principles" id="principles"><div class="section-heading"><div><h2>From notation to evidence</h2><p>FSP describes components algebraically. The engine makes their reachable behaviour explicit.</p></div></div><div class="principle-grid"><article class="principle"><span class="principle-token">a -&gt; P</span><h3>Action prefix</h3><p>Engage in an action, then continue as another process. Recursion forms cycles.</p></article><article class="principle"><span class="principle-token">when (B)</span><h3>Guarded choice</h3><p>Enable a transition only when its guard holds for the current parameters.</p></article><article class="principle"><span class="principle-token">P || Q</span><h3>Parallel composition</h3><p>Shared actions synchronize; independent actions interleave in the product graph.</p></article><article class="principle"><span class="principle-token">Trace</span><h3>Inspectable checks</h3><p>Replay a deadlock, progress violation, or FLTL counterexample one action at a time.</p></article></div></section><section class="page examples-section"><div class="section-heading"><div><h2>Runnable FSP examples</h2><p>Open the same workbench used for personal files. Saving an edited example creates a local copy.</p></div><span class="panel-kicker">${EXAMPLES.length} independently authored models</span></div><div class="example-grid">${cards}</div></section>`;
+  }
+
+  function guideView() {
+    return `<div class="page guide"><div class="section-heading"><div><p class="eyebrow">FSP &amp; LTS concepts</p><h2>A compact modelling reference</h2><p>Each construct below can be opened and changed in the workbench. Start with small models and inspect the generated states after each change.</p></div><a class="button button-primary" href="#workbench">Try FSP in the workbench</a></div><div class="guide-layout"><aside class="guide-index"><span class="panel-kicker">Concept index</span><nav><a href="#guide-algebra">Core process algebra</a><a href="#guide-composition">Composition</a><a href="#guide-parameters">Guards &amp; parameters</a><a href="#guide-verification">Verification</a></nav></aside><div><section class="guide-section" id="guide-algebra"><h2>Core process algebra</h2><div class="guide-cards"><article class="guide-card"><h3>Action prefix &amp; recursion</h3><p>An action moves to a continuation. Referring to the original process creates a cycle.</p><pre>CLOCK = (tick -> tock -> CLOCK).</pre></article><article class="guide-card"><h3>Choice, STOP &amp; END</h3><p>Choices offer alternative actions. STOP has no outgoing actions; END marks successful termination.</p><pre>TASK = (work -> END | halt -> STOP).</pre></article></div></section><section class="guide-section" id="guide-composition"><h2>Sequential &amp; parallel composition</h2><div class="guide-cards"><article class="guide-card"><h3>Parallel composition</h3><p>Processes sharing an action must perform it together. Other actions may interleave.</p><pre>MAKER = (make -> ready -> MAKER).\nUSER = (ready -> use -> USER).\n||FACTORY = (MAKER || USER).</pre></article><article class="guide-card"><h3>Labels &amp; replication</h3><p>Process labels prevent accidental synchronization between instances.</p><pre>||WORKERS =\n  (forall [i:1..2] worker[i]:TASK(i)).</pre></article></div></section><section class="guide-section" id="guide-parameters"><h2>Conditionals, guards &amp; ranges</h2><div class="guide-cards"><article class="guide-card"><h3>Guarded actions</h3><p>A guard enables an action only for parameter values that satisfy its condition.</p><pre>COUNT[i:0..2] =\n (when i < 2 inc -> COUNT[i+1]\n |when i > 0 dec -> COUNT[i-1]).</pre></article><article class="guide-card"><h3>Conditional processes</h3><p>If selects an entire continuation at compilation time.</p><pre>NODE(ID=0) =\n if (ID == 0) then (lead -> NODE)\n              else (work -> NODE).</pre></article></div></section><section class="guide-section" id="guide-verification"><h2>Safety, progress &amp; traces</h2><div class="guide-cards"><article class="guide-card"><h3>Safety &amp; deadlock</h3><p>Safety analysis finds a shortest trace to ERROR or an unexpected state with no enabled actions.</p><pre>property SAFE = (acquire -> release -> SAFE).</pre></article><article class="guide-card"><h3>Progress &amp; FLTL</h3><p>Progress uses fair choice. Assertions describe required temporal behaviour and return a lasso-shaped counterexample when violated.</p><pre>progress SERVICE = {serve}\nassert EVENTUAL = &lt;&gt; serve</pre></article></div></section></div></div></div>`;
+  }
+
+  function libraryView(state) {
+    const examples = EXAMPLES.map(example => `<button class="model-button" data-action="OPEN_EXAMPLE" data-id="${example.id}" aria-current="${state.origin.kind === 'example' && state.origin.id === example.id}"><span>${escapeHtml(example.name)}<small>${escapeHtml(example.concepts.split(' · ')[0])}</small></span><span>→</span></button>`).join('');
+    const local = state.localModels.length ? state.localModels.map(model => `<button class="model-button" data-action="OPEN_LOCAL" data-id="${escapeHtml(model.id)}" aria-current="${state.origin.kind === 'local' && state.origin.id === model.id}"><span>${escapeHtml(model.name)}<small>Saved locally</small></span><span>→</span></button>`).join('') : '<p class="empty-copy">Your saved copies appear here.</p>';
+    return `<aside class="panel library"><div class="panel-header"><h2 class="panel-title">Models</h2><button class="button button-small button-quiet" data-action="NEW_FILE" title="New FSP file">${icon('plus')} New</button></div><section class="library-section"><h3 class="library-label">Examples</h3><div class="model-list">${examples}</div></section><section class="library-section"><h3 class="library-label">Local models</h3><div class="model-list">${local}</div></section></aside>`;
+  }
+
+  function diagnosticsView(state) {
+    if (state.diagnostics.length) {
+      return `<div class="diagnostics" role="alert">${state.diagnostics.map(diagnostic => {
+        const position = lineAndColumn(state.source, diagnostic.offset);
+        return `<button class="diagnostic" data-action="SHOW_DIAGNOSTIC" data-offset="${diagnostic.offset}" data-length="${diagnostic.length}">Line ${position.line}:${position.column} — ${escapeHtml(diagnostic.message)}</button>`;
+      }).join('')}</div>`;
+    }
+    if (state.stale) return '<div class="stale-banner" role="status">Source changed. The graph is from the previous compilation; compile to update it.</div>';
+    if (state.warnings.length) return `<div class="warning-list">${state.warnings.map(warning => escapeHtml(warning.message)).join('<br>')}</div>`;
+    return '';
+  }
+
+  function editorView(state) {
+    const lineNumbers = state.source.split('\n').map((_, index) => index + 1).join('\n');
+    const targetOptions = state.targets.map(target => `<option value="${escapeHtml(target)}" ${target === state.selectedTarget ? 'selected' : ''}>${escapeHtml(target)}</option>`).join('');
+    return `<section class="panel editor-panel"><div class="panel-header"><div><h2 class="panel-title">FSP source</h2><span class="panel-kicker">${state.diagnostics.length ? 'Compilation failed' : state.stale ? 'Uncompiled changes' : state.original ? 'Compiled locally' : 'No graph'}</span></div><div class="editor-toolbar"><select class="target-select" id="target-select" aria-label="Compilation target" ${!state.targets.length || state.stale ? 'disabled' : ''}>${targetOptions || '<option>No target</option>'}</select><button class="button button-primary button-small" data-action="COMPILE">${icon('play')} Compile &amp; draw</button></div></div><div class="editor-wrap"><div class="line-numbers" aria-hidden="true">${lineNumbers}</div><textarea id="source-editor" class="source-editor" aria-label="FSP source code" aria-invalid="${state.diagnostics.length ? 'true' : 'false'}" spellcheck="false" wrap="off">${escapeHtml(state.source)}</textarea></div>${diagnosticsView(state)}<div class="editor-footer"><span>${state.source.split('\n').length} lines · UTF-16 offsets</span><span>${state.origin.kind === 'example' ? state.origin.edited ? 'Edited example · original unchanged' : 'Bundled example' : state.origin.kind === 'local' ? 'Local model' : 'Unsaved draft'}</span></div></section>`;
+  }
+
+  function graphPanelView(state) {
+    const lts = state.graph;
+    const current = currentState(state);
+    const outgoing = lts && current !== undefined ? lts.transitions.filter(edge => edge.from === current) : [];
+    const layoutLimited = lts && lts.states.length > 180;
+    let canvas;
+    if (!lts) canvas = '<div class="graph-empty"><div><strong>No transition system to draw</strong>Fix the FSP source and choose Compile &amp; draw.</div></div>';
+    else if (layoutLimited) canvas = `<div class="graph-empty"><div><strong>Layout paused for ${lts.states.length} states</strong>Minimize the graph or export DOT. This prototype limits interactive layout to 180 states; analysis still uses the complete LTS.</div></div>`;
+    else canvas = graphSvg(state);
+    const chips = outgoing.length ? outgoing.map(edge => `<button class="action-chip" data-action="MANUAL_STEP" data-action-name="${escapeHtml(edge.action)}" data-to="${edge.to}" ${state.stale ? 'disabled' : ''}>${escapeHtml(edge.action)} → ${edge.to}</button>`).join('') : `<span class="state-label">${lts && lts.states[current]?.kind === 'end' ? 'Successful termination' : lts ? 'No enabled actions' : ''}</span>`;
+    return `<section class="panel graph-panel"><div class="panel-header"><div><h2 class="panel-title">Labelled transition system</h2><span class="panel-kicker">${lts ? escapeHtml(lts.name) : 'No target'}</span></div><div class="graph-tabs" role="group" aria-label="Graph transformation"><button class="graph-tab" data-action="SET_GRAPH_MODE" data-mode="original" aria-pressed="${state.graphMode === 'original'}" ${!lts || state.stale ? 'disabled' : ''}>Original</button><button class="graph-tab" data-action="SET_GRAPH_MODE" data-mode="minimal" aria-pressed="${state.graphMode === 'minimal'}" ${!lts || state.stale ? 'disabled' : ''}>Minimize</button><button class="graph-tab" data-action="SET_GRAPH_MODE" data-mode="deterministic" aria-pressed="${state.graphMode === 'deterministic'}" ${!lts || state.stale ? 'disabled' : ''}>Determinize</button></div></div><div class="graph-canvas${state.stale ? ' stale' : ''}">${canvas}</div><div class="state-inspector"><span class="state-label">${current === undefined ? 'No current state' : `State ${current} · ${outgoing.length} enabled`}</span>${chips}<span style="margin-left:auto"></span><button class="button button-small button-quiet" data-action="EXPORT_DOT" ${!lts ? 'disabled' : ''}>DOT</button><button class="button button-small button-quiet" data-action="EXPORT_SVG" ${!lts || layoutLimited ? 'disabled' : ''}>SVG</button></div></section>`;
+  }
+
+  function tracePanelView(state) {
+    const trace = state.trace;
+    const steps = trace.edges.map((edge, index) => `<button class="trace-step ${index < trace.cursor ? 'done' : ''}" data-action="TRACE_SEEK" data-cursor="${index + 1}" ${index === trace.cursor - 1 ? 'aria-current="step"' : ''}>${index === trace.cycleStart ? '<span class="cycle-marker">Cycle begins</span>' : ''}<small>s${edge.from} → s${edge.to}</small>${escapeHtml(edge.action)}</button>`).join('');
+    const hasNext = state.graph && (trace.cursor < trace.edges.length || trace.cycleStart !== undefined || state.graph.transitions.some(edge => edge.from === currentState(state)));
+    return `<section class="panel trace-panel"><div class="panel-header"><div><h2 class="panel-title">Trace tape</h2><span class="panel-kicker">${trace.cycleStart === undefined ? 'Manual execution or finite witness' : `Cycle starts after ${trace.cycleStart} prefix steps`}</span></div><div class="trace-controls"><button class="button button-small button-quiet" data-action="TRACE_BACK" ${!trace.cursor ? 'disabled' : ''} title="Step back">${icon('back')}</button><button class="button button-small" data-action="TRACE_NEXT" ${!hasNext || state.stale ? 'disabled' : ''}>Step</button><button class="button button-small" data-action="TRACE_PLAY" ${!hasNext || state.stale ? 'disabled' : ''}>${icon(trace.playing ? 'pause' : 'play')} ${trace.playing ? 'Pause' : 'Play'}</button><button class="button button-small button-quiet" data-action="TRACE_RESET" ${!trace.edges.length ? 'disabled' : ''} title="Reset trace">${icon('reset')}</button></div></div><div class="trace-tape"><div class="trace-origin">s${state.graph?.initial ?? '—'}<br>start</div>${steps || '<span class="trace-empty">Choose an enabled action above, run a check, or play the first available transition.</span>'}</div></section>`;
+  }
+
+  function analysisResultView(state) {
+    if (state.operationError) return `<div class="analysis-result"><div><span class="badge badge-error">Could not complete</span><h3>${escapeHtml(state.operationError)}</h3><p>Try the original graph or a smaller model.</p></div></div>`;
+    if (!state.analysis) return '<p class="analysis-placeholder">Run a check on the original, fully compiled LTS. If a violation is found, its witness can be loaded onto the trace tape.</p>';
+    const { check, result } = state.analysis;
+    const witness = analysisWitness(state.analysis);
+    let badge;
+    let title;
+    let detail;
+    if (check === 'safety') {
+      badge = result.kind === 'safe' ? 'safe' : 'warning';
+      title = result.kind === 'safe' ? 'No reachable deadlock or ERROR state' : result.kind === 'deadlock' ? `Deadlock at state ${result.state}` : `ERROR reached at state ${result.state}`;
+      detail = result.kind === 'safe' ? 'Safety analysis explored the reachable graph.' : `Shortest witness · ${result.trace.length} transition${result.trace.length === 1 ? '' : 's'}`;
+    } else if (check === 'progress') {
+      badge = result.length ? 'warning' : 'safe';
+      title = result.length ? `${result.length} progress violation${result.length === 1 ? '' : 's'}` : 'All declared progress properties hold';
+      detail = result.length ? `${result[0].property} can be avoided forever under fair choice.` : 'Terminal strongly connected components contain every required action set.';
+    } else if (check === 'livelock') {
+      badge = result ? 'warning' : 'safe';
+      title = result ? 'Reachable internal-action cycle found' : 'No reachable internal-action cycle';
+      detail = result ? 'This explicit extension does not require the cycle to be terminal.' : 'No cycle consists entirely of tau transitions.';
+    } else {
+      badge = result.kind === 'violation' ? 'warning' : result.kind === 'satisfied' ? 'safe' : 'neutral';
+      title = result.kind === 'violation' ? 'FLTL assertion violated' : result.kind === 'satisfied' ? 'FLTL assertion satisfied' : 'Assertion check inconclusive';
+      detail = result.kind === 'violation' ? `${result.prefix.length} prefix steps · ${result.cycle.length} cycle steps${result.stuttering ? ' · stuttering witness' : ''}` : result.kind === 'satisfied' ? `Checked with fair choice ${state.fairChoice ? 'enabled' : 'disabled'}.` : 'The assertion tableau reached its state limit.';
+    }
+    return `<div class="analysis-result"><div><span class="badge badge-${badge}">${check === 'assertion' ? escapeHtml(state.selectedAssertion) : check}</span><h3>${escapeHtml(title)}</h3><p>${escapeHtml(detail)}</p></div>${witness ? '<button class="button button-amber button-small" data-action="SHOW_WITNESS">Show witness</button>' : ''}</div>`;
+  }
+
+  function analysisPanelView(state) {
+    const assertionOptions = Object.keys(state.assertions).map(name => `<option value="${escapeHtml(name)}" ${state.selectedAssertion === name ? 'selected' : ''}>${escapeHtml(name)}</option>`).join('');
+    return `<section class="panel analysis-panel"><div class="panel-header"><h2 class="panel-title">Verification</h2><div class="analysis-controls">${state.selectedCheck === 'assertion' ? `<select class="check-select" id="assertion-select" aria-label="FLTL assertion">${assertionOptions}</select><label class="panel-kicker"><input id="fair-choice" type="checkbox" ${state.fairChoice ? 'checked' : ''}> fair choice</label>` : ''}<select class="check-select" id="check-select" aria-label="Verification check"><option value="safety" ${state.selectedCheck === 'safety' ? 'selected' : ''}>Safety</option><option value="progress" ${state.selectedCheck === 'progress' ? 'selected' : ''} ${!state.progress.length ? 'disabled' : ''}>Progress (${state.progress.length})</option><option value="livelock" ${state.selectedCheck === 'livelock' ? 'selected' : ''}>Livelock</option><option value="assertion" ${state.selectedCheck === 'assertion' ? 'selected' : ''} ${!assertionOptions ? 'disabled' : ''}>FLTL assertion</option></select><button class="button button-small" data-action="RUN_ANALYSIS" ${!state.original || state.stale ? 'disabled' : ''}>Run check</button></div></div><div class="analysis-body">${analysisResultView(state)}</div></section>`;
+  }
+
+  function walkthroughView(state) {
+    const selected = WALKTHROUGHS.find(item => item.id === state.walkthrough.id) ?? WALKTHROUGHS[0];
+    const tabs = WALKTHROUGHS.map(item => `<button class="button button-small walkthrough-tab" data-action="SELECT_WALKTHROUGH" data-id="${item.id}" aria-pressed="${item.id === selected.id}">${item.name}</button>`).join('');
+    const steps = selected.steps.map((step, index) => `<button class="button button-small ${index < state.walkthrough.index ? 'done' : ''}" data-action="WALKTHROUGH_STEP" data-index="${index}" ${index !== state.walkthrough.index ? 'disabled' : ''}>${index < state.walkthrough.index ? '✓ ' : `${index + 1}. `}${step.label}</button>`).join('');
+    return `<details class="walkthrough" ${state.walkthroughOpen ? 'open' : ''}><summary data-action="TOGGLE_WALKTHROUGH">Guided prototype walkthroughs · press real actions and inspect the current state</summary><div class="walkthrough-body"><div class="walkthrough-tabs">${tabs}</div><p class="walkthrough-description">${selected.description}</p><div class="walkthrough-steps">${steps}</div><div class="state-readout"><span>File <strong>${escapeHtml(state.fileName)}</strong></span><span>Origin <strong>${state.origin.kind}${state.origin.edited ? ' · edited' : ''}</strong></span><span>Compilation <strong>${state.diagnostics.length ? 'invalid' : state.stale ? 'stale' : state.original ? 'ready' : 'empty'}</strong></span><span>Graph <strong>${state.graph ? `${state.graph.states.length} states · ${state.graph.transitions.length} transitions` : 'none'}</strong></span><span>Trace <strong>${state.trace.cursor}/${state.trace.edges.length} steps</strong></span><span>Local copies <strong>${state.localModels.length}</strong></span></div></div></details>`;
+  }
+
+  function workbenchView(state) {
+    return `<div class="workbench-page"><div class="workbench-heading"><div class="file-identity"><h1 class="hidden">FSP workbench</h1><input id="file-name" aria-label="File name" value="${escapeHtml(state.fileName)}"><span class="badge ${state.diagnostics.length ? 'badge-error' : state.stale ? 'badge-warning' : 'badge-neutral'}">${state.diagnostics.length ? 'Invalid' : state.stale ? 'Needs compile' : state.origin.kind === 'local' ? 'Saved locally' : 'Ready'}</span></div><div class="workbench-actions"><button class="button button-small" data-action="IMPORT_FSP">${icon('upload')} Import .fsp</button><button class="button button-small" data-action="EXPORT_FSP">${icon('download')} Export .fsp</button>${state.origin.kind === 'local' ? '<button class="button button-small button-quiet" data-action="DELETE_LOCAL">Delete local copy</button>' : ''}<button class="button button-small" data-action="SAVE_MODEL">${icon('save')} Save to browser</button></div></div><div class="workbench-grid">${libraryView(state)}${editorView(state)}<div class="right-stack">${graphPanelView(state)}${tracePanelView(state)}${analysisPanelView(state)}</div></div>${walkthroughView(state)}</div>`;
+  }
+
+  function download(fileName, contents, type) {
+    const blob = new Blob([contents], { type });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = fileName;
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function dotExport(lts) {
+    const quote = value => `"${String(value).replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
+    return `digraph ${quote(lts.name)} {\n  rankdir=LR;\n  node [shape=circle, fontname="monospace"];\n  ${lts.states.map(state => `${quote(state.id)} [label=${quote(state.id)}${state.kind === 'error' ? ', color="red"' : state.kind === 'end' ? ', peripheries=2' : ''}];`).join('\n  ')}\n  ${lts.transitions.map(edge => `${quote(edge.from)} -> ${quote(edge.to)} [label=${quote(edge.action)}];`).join('\n  ')}\n}\n`;
+  }
+
+  function start() {
+    const root = document.getElementById('app');
+    const fileInput = document.getElementById('file-input');
+    let persisted = {};
+    let storageAvailable = true;
+    try {
+      persisted = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}');
+    } catch {
+      storageAvailable = false;
+    }
+    let state = initialState(persisted);
+    state = { ...state, view: location.hash === '#workbench' ? 'workbench' : location.hash.startsWith('#guide') ? 'guide' : 'home' };
+    let toastTimer;
+    let playTimer;
+    let editTimer;
+
+    function persist() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          source: state.source, fileName: state.fileName, origin: state.origin,
+          localModels: state.localModels, savedAt: Date.now(),
+        }));
+        storageAvailable = true;
+        state.savedAt = Date.now();
+      } catch {
+        storageAvailable = false;
+      }
+    }
+
+    function toast(message) {
+      const element = document.getElementById('toast');
+      element.textContent = message;
+      element.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => element.classList.add('hidden'), 2600);
+    }
+
+    function render() {
+      const content = state.view === 'workbench' ? workbenchView(state) : state.view === 'guide' ? guideView() : homeView();
+      root.innerHTML = `<div class="shell">${header(state)}${prototypeNote()}<main id="main-content">${content}</main>${footer()}</div>`;
+      const storage = document.getElementById('storage-label');
+      if (storage) storage.textContent = storageAvailable ? state.savedAt ? 'Saved locally' : 'Local-first' : 'In-memory only';
+      document.title = `${state.view === 'workbench' ? 'Workbench' : state.view === 'guide' ? 'FSP concepts' : 'LTSA.ts'} — LTSA.ts`;
+      if (state.trace.playing && !playTimer) {
+        playTimer = setInterval(() => {
+          const before = state.trace.cursor;
+          const count = state.trace.edges.length;
+          dispatch({ type: 'TRACE_NEXT' });
+          if (!state.trace.playing || before === state.trace.cursor && count === state.trace.edges.length) {
+            dispatch({ type: 'TRACE_STOP' });
+          }
+        }, 700);
+      } else if (!state.trace.playing && playTimer) {
+        clearInterval(playTimer);
+        playTimer = undefined;
+      }
+    }
+
+    function dispatch(action, options = {}) {
+      state = reduce(state, action);
+      if (['EDIT_SOURCE', 'RENAME', 'SAVE_MODEL', 'OPEN_EXAMPLE', 'OPEN_LOCAL', 'NEW_FILE', 'IMPORT_FILE', 'DELETE_LOCAL'].includes(action.type)) persist();
+      if (options.render !== false) render();
+    }
+
+    root.addEventListener('click', event => {
+      const target = event.target.closest('[data-action]');
+      if (!target) return;
+      const action = { type: target.dataset.action };
+      if (target.dataset.id) action.id = target.dataset.id;
+      if (target.dataset.state) action.state = Number(target.dataset.state);
+      if (target.dataset.mode) action.mode = target.dataset.mode;
+      if (target.dataset.actionName) action.action = target.dataset.actionName;
+      if (target.dataset.to) action.to = Number(target.dataset.to);
+      if (target.dataset.cursor) action.cursor = Number(target.dataset.cursor);
+      if (target.dataset.index) action.index = Number(target.dataset.index);
+      if (action.type === 'OPEN_EXAMPLE' || action.type === 'OPEN_LOCAL' || action.type === 'NEW_FILE') {
+        dispatch(action);
+        if (state.view !== 'workbench') location.hash = '#workbench';
+      } else if (action.type === 'IMPORT_FSP') fileInput.click();
+      else if (action.type === 'EXPORT_FSP') {
+        download(state.fileName.endsWith('.fsp') ? state.fileName : `${state.fileName}.fsp`, state.source, 'text/plain;charset=utf-8');
+        toast('FSP exported.');
+      } else if (action.type === 'EXPORT_DOT' && state.graph) {
+        download(`${state.graph.name.toLowerCase()}.dot`, dotExport(state.graph), 'text/vnd.graphviz;charset=utf-8');
+        toast('Complete graph exported as DOT.');
+      } else if (action.type === 'EXPORT_SVG' && state.graph) {
+        download(`${state.graph.name.toLowerCase()}.svg`, graphSvg(state), 'image/svg+xml;charset=utf-8');
+        toast('Visible graph exported as SVG.');
+      } else if (action.type === 'SHOW_DIAGNOSTIC') {
+        const editor = document.getElementById('source-editor');
+        editor.focus();
+        editor.setSelectionRange(Number(target.dataset.offset), Number(target.dataset.offset) + Number(target.dataset.length));
+      } else if (action.type === 'SAVE_MODEL') {
+        dispatch(action);
+        toast(state.origin.kind === 'local' ? `Saved ${state.fileName} locally.` : 'Saved locally.');
+      } else if (action.type === 'DELETE_LOCAL') {
+        dispatch(action);
+        toast('Local copy deleted. Bundled examples are unchanged.');
+      } else if (action.type === 'TOGGLE_WALKTHROUGH') {
+        event.preventDefault();
+        dispatch(action);
+      } else if (action.type === 'SELECT_WALKTHROUGH') {
+        const scenario = WALKTHROUGHS.find(item => item.id === action.id);
+        dispatch(scenario.reset);
+        dispatch(action);
+      } else if (action.type === 'WALKTHROUGH_STEP') {
+        const scenario = WALKTHROUGHS.find(item => item.id === state.walkthrough.id);
+        const step = scenario.steps[action.index];
+        dispatch(step.action);
+        if (step.then) dispatch(step.then);
+        dispatch({ type: 'ADVANCE_WALKTHROUGH' });
+      } else dispatch(action);
+    });
+
+    root.addEventListener('keydown', event => {
+      const target = event.target.closest('.graph-node[data-action="SELECT_STATE"]');
+      if (target && (event.key === 'Enter' || event.key === ' ')) {
+        event.preventDefault();
+        dispatch({ type: 'SELECT_STATE', state: Number(target.dataset.state) });
+      }
+      if (event.target.id === 'source-editor' && event.key === 'Tab') {
+        event.preventDefault();
+        const editor = event.target;
+        const start = editor.selectionStart;
+        const source = `${editor.value.slice(0, start)}  ${editor.value.slice(editor.selectionEnd)}`;
+        dispatch({ type: 'EDIT_SOURCE', source }, { render: false });
+        editor.value = source;
+        editor.setSelectionRange(start + 2, start + 2);
+      }
+    });
+
+    root.addEventListener('input', event => {
+      if (event.target.id === 'source-editor') {
+        dispatch({ type: 'EDIT_SOURCE', source: event.target.value }, { render: false });
+        const start = event.target.selectionStart;
+        const end = event.target.selectionEnd;
+        clearTimeout(editTimer);
+        editTimer = setTimeout(() => {
+          render();
+          const editor = document.getElementById('source-editor');
+          editor.focus();
+          editor.setSelectionRange(start, end);
+          editor.scrollTop = event.target.scrollTop;
+        }, 160);
+      } else if (event.target.id === 'file-name') {
+        dispatch({ type: 'RENAME', fileName: event.target.value }, { render: false });
+      }
+    });
+
+    root.addEventListener('change', event => {
+      if (event.target.id === 'target-select') dispatch({ type: 'SET_TARGET', target: event.target.value });
+      else if (event.target.id === 'check-select') dispatch({ type: 'SET_CHECK', check: event.target.value });
+      else if (event.target.id === 'assertion-select') dispatch({ type: 'SET_ASSERTION', name: event.target.value });
+      else if (event.target.id === 'fair-choice') dispatch({ type: 'TOGGLE_FAIR' });
+    });
+
+    fileInput.addEventListener('change', async () => {
+      const file = fileInput.files[0];
+      if (!file) return;
+      dispatch({ type: 'IMPORT_FILE', source: await file.text(), fileName: file.name });
+      fileInput.value = '';
+      toast(`Imported ${file.name}.`);
+    });
+
+    addEventListener('hashchange', () => {
+      state = reduce(state, { type: 'SET_VIEW', view: location.hash === '#workbench' ? 'workbench' : location.hash.startsWith('#guide') ? 'guide' : 'home' });
+      render();
+    });
+    render();
+  }
+
+  globalThis.LTSAWorkflow = { EXAMPLES, WALKTHROUGHS, initialState, reduce, currentState, analysisWitness };
+  if (typeof document !== 'undefined') start();
+})();
+</script>
+</body>
+</html>
