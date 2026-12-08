@@ -10,7 +10,7 @@ test('the package entry point supports direct engine use without the workbench',
 
   assert.equal(result.ok, true, JSON.stringify(result));
   assert.equal(result.lts.name, 'SWITCHES');
-  assert.equal(LTSA.checkSafety(result.lts).kind, 'safe');
+  assert.equal(LTSA.checkSafety(result.lts).kind, 'satisfied');
 
   const stateCount = result.lts.states.length;
   const minimized = LTSA.minimize(result.lts);
@@ -19,6 +19,65 @@ test('the package entry point supports direct engine use without the workbench',
   assert.equal(minimized.value.provenance.kind, 'minimized');
   assert.equal(minimized.value.provenance.source, result.lts.id);
   assert.equal(result.lts.states.length, stateCount, 'transformations must not mutate the input graph');
+});
+
+test('Safety returns graph-bound verdicts and shortest witness certificates', () => {
+  const safe = LTSA.checkSafety(LTSA.compile('P = (finish -> END).').lts);
+  assert.equal(safe.kind, 'satisfied');
+  assert.equal(safe.witness, undefined);
+  assert.equal(safe.statistics.visitedStates, 2);
+
+  const compiled = LTSA.compile('P = (long -> Q | bad -> ERROR), Q = (bad -> ERROR).');
+  const violation = LTSA.checkSafety(compiled.lts);
+  assert.equal(violation.kind, 'violation');
+  assert.equal(violation.failure, 'error');
+  assert.equal(violation.witness.schema, 'ltsa.witness');
+  assert.equal(violation.witness.version, 1);
+  assert.equal(violation.witness.kind, 'safety');
+  assert.equal(violation.witness.graph, compiled.lts.id);
+  assert.deepEqual(violation.witness.prefix.map(edge => edge.action), ['bad']);
+  assert.deepEqual(violation.witness.cycle, []);
+
+  const limited = LTSA.checkSafety(compiled.lts, { maxSteps: 0 });
+  assert.equal(limited.kind, 'inconclusive');
+  assert.equal(limited.diagnostics[0].code, 'search-limit');
+  const cancelled = LTSA.checkSafety(compiled.lts, { shouldCancel: () => true });
+  assert.equal(cancelled.kind, 'inconclusive');
+  assert.equal(cancelled.diagnostics[0].code, 'cancelled');
+});
+
+test('Safety witnesses validate independently and load atomically into traversal', () => {
+  const compiled = LTSA.compile('P = (long -> Q | bad -> ERROR), Q = (bad -> ERROR).');
+  const verdict = LTSA.checkSafety(compiled.lts);
+  assert.equal(verdict.kind, 'violation');
+  const witness = JSON.parse(JSON.stringify(verdict.witness));
+  const valid = LTSA.validateWitness(compiled.lts, witness);
+  assert.deepEqual(valid, { ok: true, value: witness });
+
+  const other = LTSA.compile('OTHER = (other -> OTHER).');
+  assert.equal(LTSA.validateWitness(other.lts, witness).diagnostics[0].code, 'invalid-witness');
+  const altered = LTSA.validateWitness(compiled.lts, {
+    ...witness, prefix: [{ ...witness.prefix[0], action: 'long' }],
+  });
+  assert.equal(altered.ok, false);
+  assert.equal(altered.diagnostics[0].code, 'invalid-witness');
+
+  const long = compiled.lts.transitions.find(edge => edge.from === compiled.lts.initial && edge.action === 'long');
+  const longBad = compiled.lts.transitions.find(edge => edge.from === long.to && edge.action === 'bad');
+  const nonshortest = LTSA.validateWitness(compiled.lts, { ...witness, prefix: [long, longBad] });
+  assert.equal(nonshortest.ok, false);
+  assert.match(nonshortest.diagnostics[0].message, /shortest/i);
+
+  const created = LTSA.createTraversalSession(compiled.lts);
+  assert.equal(created.ok, true);
+  const session = created.value;
+  const loaded = session.loadWitness(witness);
+  assert.equal(loaded.ok, true, JSON.stringify(loaded));
+  assert.deepEqual(session.snapshot().history, witness.prefix.map(edge => edge.id));
+  const before = session.snapshot();
+  const rejected = session.loadWitness({ ...witness, prefix: [{ ...witness.prefix[0], to: 999 }] });
+  assert.equal(rejected.ok, false);
+  assert.deepEqual(session.snapshot(), before);
 });
 
 test('component-only compilation returns a reusable source-bound model without a composed graph', () => {

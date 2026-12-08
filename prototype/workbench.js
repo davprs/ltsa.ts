@@ -1074,7 +1074,7 @@
   }
 
   function firstWitness(analysis) {
-    if (analysis.type === 'safety' && analysis.verdict.kind !== 'safe') return { prefix: analysis.verdict.trace, cycle: [], title: analysis.verdict.kind };
+    if (analysis.type === 'safety' && analysis.verdict.kind === 'violation') return { ...analysis.verdict.witness, title: analysis.verdict.failure };
     if (analysis.type === 'progress' && analysis.violations.length) return analysis.violations[0];
     if (analysis.type === 'livelock' && analysis.witness) return analysis.witness;
     if (analysis.type === 'assertion' && analysis.verdict.kind === 'violation') return analysis.verdict;
@@ -1111,13 +1111,15 @@
     }
     if (analysis.type === 'safety') {
       const verdict = analysis.verdict;
-      if (verdict.kind === 'safe') {
+      if (verdict.kind === 'satisfied') {
         refs.analysisBody.append(analysisResult('Safety satisfied', 'No reachable ERROR state or unexpected deadlock was found.', 'safe'));
-      } else {
-        const title = verdict.kind === 'deadlock' ? 'Deadlock found' : 'ERROR state reached';
-        const result = analysisResult(title, `Shortest witness: ${verdict.trace.length} transitions, ending at state ${verdict.state}. Loaded in the trace at position zero.`, 'error');
-        result.append(button('Restart shortest trace', () => loadWitness({ prefix: verdict.trace, cycle: [] }), 'button button-small'));
+      } else if (verdict.kind === 'violation') {
+        const title = verdict.failure === 'deadlock' ? 'Deadlock found' : 'ERROR state reached';
+        const result = analysisResult(title, `Shortest witness: ${verdict.witness.prefix.length} transitions, ending at state ${verdict.state}. Loaded in the trace at position zero.`, 'error');
+        result.append(button('Restart shortest trace', () => loadWitness(verdict.witness), 'button button-small'));
         refs.analysisBody.append(result);
+      } else {
+        refs.analysisBody.append(analysisResult('Safety inconclusive', verdict.diagnostics.map(diagnostic => diagnostic.message).join(' '), 'error'));
       }
       return;
     }

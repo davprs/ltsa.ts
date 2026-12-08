@@ -17,10 +17,13 @@ test('action prefix and recursion produce a cycle; STOP and END are distinct', (
 test('safety finds the shortest reachable error but lets an END terminate successfully', () => {
   const { lts } = compile('P = (succeed -> END | fail -> ERROR | work -> extra -> STOP).');
   const result = checkSafety(lts);
-  assert.equal(result.kind, 'error');
-  assert.deepEqual(result.trace.map(edge => edge.action), ['fail']);
-  assert.deepEqual(checkSafety(compile('P = (finish -> END).').lts), { kind: 'safe' });
-  assert.equal(checkSafety(compile('P = (stall -> STOP).').lts).kind, 'deadlock');
+  assert.equal(result.kind, 'violation');
+  assert.equal(result.failure, 'error');
+  assert.deepEqual(result.witness.prefix.map(edge => edge.action), ['fail']);
+  assert.equal(checkSafety(compile('P = (finish -> END).').lts).kind, 'satisfied');
+  const deadlock = checkSafety(compile('P = (stall -> STOP).').lts);
+  assert.equal(deadlock.kind, 'violation');
+  assert.equal(deadlock.failure, 'deadlock');
 });
 
 test('observation minimization merges equivalent states and retains the original graph', () => {
@@ -143,7 +146,7 @@ test('Progress reports successful END as an empty terminal-set violation without
   assert.deepEqual(violation.states, [terminal.id]);
   assert.deepEqual(violation.actions, []);
   assert.deepEqual(violation.terminalState, { id: terminal.id, kind: 'end' });
-  assert.equal(checkSafety(result.lts).kind, 'safe');
+  assert.equal(checkSafety(result.lts).kind, 'satisfied');
 });
 
 test('Progress certificates cover every transition in a nonempty terminal SCC', () => {
@@ -227,8 +230,9 @@ test('a parallel process cannot terminate on behalf of an independently deadlock
   `);
   assert.equal(result.ok, true, JSON.stringify(result));
   const failure = checkSafety(result.lts);
-  assert.equal(failure.kind, 'deadlock');
-  assert.equal(failure.trace.length, 2);
+  assert.equal(failure.kind, 'violation');
+  assert.equal(failure.failure, 'deadlock');
+  assert.equal(failure.witness.prefix.length, 2);
 });
 
 test('determinization preserves a deadlock when an END branch masks a STOP branch', () => {
@@ -246,8 +250,9 @@ test('determinization preserves a deadlock when an END branch masks a STOP branc
 
   for (const graph of [determinized.value, flaggedResult.lts]) {
     const result = checkSafety(graph);
-    assert.equal(result.kind, 'deadlock');
-    assert.deepEqual(result.trace.map(edge => edge.action), ['a', 'x']);
+    assert.equal(result.kind, 'violation');
+    assert.equal(result.failure, 'deadlock');
+    assert.deepEqual(result.witness.prefix.map(edge => edge.action), ['a', 'x']);
   }
 });
 

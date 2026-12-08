@@ -156,11 +156,12 @@ function compareCheck(output, result, operation) {
       : /property violation/i.test(output) ? 'error' : output.includes('No deadlocks/errors') ? 'safe' : undefined;
     const actual = checkSafety(result.lts);
     if (!expected) return `unexpected Java safety output: ${output.trim()}`;
-    if (actual.kind !== expected) return `Java safety: ${expected}, TS: ${actual.kind}`;
-    if (actual.kind !== 'safe') {
+    const actualKind = actual.kind === 'satisfied' ? 'safe' : actual.kind === 'violation' ? actual.failure : actual.kind;
+    if (actualKind !== expected) return `Java safety: ${expected}, TS: ${actualKind}`;
+    if (actual.kind === 'violation') {
       const length = output.split('\n').filter(line => line.startsWith('\t')).length;
-      if (actual.trace.length !== length) return `shortest trace length: Java ${length}, TS ${actual.trace.length}`;
-      return validateWitness(result.lts, actual.trace);
+      if (actual.witness.prefix.length !== length) return `shortest trace length: Java ${length}, TS ${actual.witness.prefix.length}`;
+      return validateWitness(result.lts, actual.witness.prefix);
     }
     return;
   }

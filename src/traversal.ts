@@ -1,6 +1,7 @@
 import type { OperationResult } from './diagnostics.js';
 import { validateGraphDocument } from './graph-document.js';
 import type { Lts, Transition } from './graph-document.js';
+import { validateWitness } from './witness.js';
 
 export const TRAVERSAL_SCHEMA = 'ltsa.traversal' as const;
 export const TRAVERSAL_VERSION = 1 as const;
@@ -30,6 +31,7 @@ export interface TraversalSession {
   back(): OperationResult<TraversalSnapshot>;
   forward(): OperationResult<TraversalSnapshot>;
   reset(): TraversalSnapshot;
+  loadWitness(witness: unknown): OperationResult<TraversalSnapshot>;
 }
 
 function failure(graph: Lts, message: string): OperationResult<never> {
@@ -105,6 +107,15 @@ class GraphTraversalSession implements TraversalSession {
     this.history = [];
     this.cursor = 0;
     return this.snapshot();
+  }
+
+  loadWitness(witness: unknown): OperationResult<TraversalSnapshot> {
+    const valid = validateWitness(this.graph, witness);
+    if (!valid.ok) return valid;
+    const history = [...valid.value.prefix, ...valid.value.cycle].map(edge => edge.id);
+    this.history = history;
+    this.cursor = history.length;
+    return { ok: true, value: this.snapshot() };
   }
 
   private currentState(): number {
