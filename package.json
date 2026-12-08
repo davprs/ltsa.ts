@@ -1,0 +1,18 @@
+{
+  "name": "ltsa.ts",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    "types": "./dist/index.d.ts",
+    "default": "./dist/index.js"
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "test:compat": "npm run build && node test/reference/compatibility.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  }
+}

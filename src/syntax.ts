@@ -1,0 +1,548 @@
+export interface Token {
+  readonly text: string;
+  readonly kind: 'identifier' | 'number' | 'quoted' | 'string' | 'symbol' | 'eof';
+  readonly offset: number;
+}
+
+export class FspError extends Error {
+  constructor(message: string, readonly token: Token) {
+    super(message);
+  }
+}
+
+export function lex(source: string): Token[] {
+  const pattern = /\s+|\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|"(?:[^"\\\r\n]|\\.)*"|'[A-Za-z_][\w]*|0[xX][a-fA-F\d]+|\d+|[A-Za-z_][\w]*|<->|->|\.\.|\|\||&&|==|!=|<=|>=|<<|>>|::|<>|\[\]|[()[\]{}.,;:=|+*/%\-!~<>&^\\@#?]/y;
+  const tokens: Token[] = [];
+  while (pattern.lastIndex < source.length) {
+    const offset = pattern.lastIndex;
+    const match = pattern.exec(source);
+    if (!match || source.startsWith('/*', offset) && !match[0].endsWith('*/')) {
+      const text = source[offset];
+      throw new FspError(`Unexpected character ${JSON.stringify(text)}`, { text, kind: 'symbol', offset });
+    }
+    const text = match[0];
+    if (/^\s|^\/[/\*]/.test(text)) continue;
+    const kind = /^\d/.test(text) ? 'number'
+      : /^[A-Za-z_]/.test(text) ? 'identifier'
+      : text.startsWith("'") ? 'quoted'
+      : text.startsWith('"') ? 'string' : 'symbol';
+    tokens.push({ text, kind, offset });
+  }
+  tokens.push({ text: '', kind: 'eof', offset: source.length });
+  return tokens;
+}
+
+export function upper(token: Token): boolean {
+  return token.kind === 'identifier' && /^[A-Z]/.test(token.text);
+}
+
+export type Value = number | string;
+
+export type Expr =
+  | { kind: 'literal'; value: Value; token: Token }
+  | { kind: 'variable'; token: Token }
+  | { kind: 'unary'; token: Token; operand: Expr }
+  | { kind: 'binary'; token: Token; left: Expr; right: Expr }
+  | { kind: 'labels'; token: Token; label: Label; operation: 'single' | 'size' | 'select'; index?: Expr };
+
+export interface Domain {
+  readonly token: Token;
+  readonly variable?: string;
+  readonly lower?: Expr;
+  readonly upper?: Expr;
+  readonly labels?: Label;
+}
+
+export type LabelPart =
+  | { kind: 'text'; token: Token }
+  | { kind: 'set'; token: Token; labels: readonly Label[]; except?: Label }
+  | { kind: 'domain'; domain: Domain };
+export type Label = readonly LabelPart[];
+
+export interface Call {
+  readonly name: Token;
+  readonly args?: readonly Expr[];
+}
+
+export interface Branch {
+  readonly guard?: Expr;
+  readonly action: Label;
+  readonly next: StateExpr;
+}
+
+export type StateExpr =
+  | { kind: 'reference'; name: Token; indices: readonly Expr[]; sequence: readonly Call[] }
+  | { kind: 'choice'; branches: readonly Branch[] }
+  | { kind: 'if'; condition: Expr; yes: StateExpr; no?: StateExpr };
+
+export type Relabel =
+  | { kind: 'pair'; from: Label; to: Label }
+  | { kind: 'forall'; domains: readonly Domain[]; rules: readonly Relabel[] };
+
+export interface AlphabetModifiers {
+  readonly additions?: Label;
+  readonly relabel?: readonly Relabel[];
+  readonly visibility?: { readonly expose: boolean; readonly labels: Label };
+}
+
+export interface StateDef {
+  readonly name: Token;
+  readonly indices?: Label;
+  readonly accepting: boolean;
+  readonly expression: StateExpr;
+}
+
+export type CompositeExpr =
+  | { kind: 'if'; condition: Expr; yes: CompositeExpr; no?: CompositeExpr }
+  | { kind: 'forall'; domains: readonly Domain[]; body: CompositeExpr }
+  | { kind: 'group'; children: readonly CompositeExpr[]; prefix?: Label; access?: Label; relabel?: readonly Relabel[] }
+  | ({ kind: 'call'; prefix?: Label; access?: Label; relabel?: readonly Relabel[] } & Call);
+
+interface DefinitionBase extends AlphabetModifiers {
+  readonly name: Token;
+  readonly parameters: readonly { readonly name: Token; readonly value: Expr }[];
+  readonly flags: ReadonlySet<string>;
+}
+export type Definition =
+  | (DefinitionBase & { kind: 'process'; states: readonly StateDef[] })
+  | (DefinitionBase & {
+    kind: 'composite'; body: CompositeExpr;
+    priority?: { readonly high: boolean; readonly labels: Label };
+  });
+
+export interface ProgressDeclaration {
+  readonly name: Token;
+  readonly domains: readonly Domain[];
+  readonly actions: Label;
+  readonly condition?: Label;
+}
+
+export type FormulaExpr =
+  | { kind: 'atom'; name: Token; indices: readonly Domain[]; action?: Label }
+  | { kind: 'unary'; operation: '!' | '[]' | '<>' | 'X'; body: FormulaExpr }
+  | { kind: 'binary'; operation: string; left: FormulaExpr; right: FormulaExpr }
+  | { kind: 'quantifier'; every: boolean; domains: readonly Domain[]; body: FormulaExpr };
+
+export interface FluentDeclaration {
+  readonly name: Token;
+  readonly domains: readonly Domain[];
+  readonly starts: Label;
+  readonly ends: Label;
+  readonly initially?: Expr;
+}
+
+export interface Program {
+  readonly constants: Map<string, Expr>;
+  readonly ranges: Map<string, Domain>;
+  readonly sets: Map<string, Label>;
+  readonly definitions: Map<string, Definition>;
+  readonly progress: Map<string, ProgressDeclaration>;
+  readonly fluents: Map<string, FluentDeclaration>;
+  readonly assertions: Map<string, FormulaExpr>;
+}
+
+const precedence = new Map([
+  ['||', 1], ['&&', 2], ['|', 3], ['^', 4], ['&', 5], ['==', 6], ['!=', 6],
+  ['<', 7], ['>', 7], ['<=', 7], ['>=', 7], ['<<', 8], ['>>', 8], ['+', 9], ['-', 9],
+  ['*', 10], ['/', 10], ['%', 10],
+]);
+const keywords = new Set([
+  'const', 'range', 'set', 'progress', 'menu', 'animation', 'fluent', 'assert', 'constraint', 'import',
+  'if', 'then', 'else', 'when', 'forall', 'exists', 'compose', 'minimal', 'deterministic', 'property', 'initially',
+]);
+const flags = new Set(['compose', 'minimal', 'deterministic', 'property']);
+const formulaPrecedence = new Map([['<->', 1], ['->', 2], ['||', 3], ['&&', 4], ['U', 5], ['W', 5], ['R', 5]]);
+
+export function parse(source: string): Program {
+  return new Parser(lex(source)).program();
+}
+
+class Parser {
+  private cursor = 0;
+  private readonly model: Program = {
+    constants: new Map(), ranges: new Map(), sets: new Map(), definitions: new Map(), progress: new Map(),
+    fluents: new Map(), assertions: new Map(),
+  };
+
+  constructor(private readonly tokens: readonly Token[]) {}
+
+  private get current(): Token { return this.tokens[this.cursor]; }
+
+  private take(text: string): boolean {
+    if (this.current.text !== text) return false;
+    this.cursor++;
+    return true;
+  }
+
+  private expect(text: string) {
+    if (!this.take(text)) throw new FspError(`Expected '${text}'`, this.current);
+  }
+
+  private name(): Token {
+    const token = this.current;
+    if (!upper(token)) throw new FspError('Expected a process, state, or declaration name', token);
+    this.cursor++;
+    return token;
+  }
+
+  private list<T>(read: () => T, delimiter = ','): T[] {
+    const items = [read()];
+    while (this.take(delimiter)) items.push(read());
+    return items;
+  }
+
+  private store<T>(map: Map<string, T>, name: Token, value: T) {
+    if (map.has(name.text)) throw new FspError(`Duplicate definition '${name.text}'`, name);
+    map.set(name.text, value);
+  }
+
+  program(): Program {
+    while (this.current.kind !== 'eof') {
+      const declaration = this.current;
+      switch (declaration.text) {
+        case 'const': {
+          this.cursor++;
+          const name = this.name();
+          this.expect('=');
+          this.store(this.model.constants, name, this.expression(8));
+          break;
+        }
+        case 'range': {
+          this.cursor++;
+          const name = this.name();
+          this.expect('=');
+          const lower = this.expression(8);
+          this.expect('..');
+          this.store(this.model.ranges, name, { token: name, lower, upper: this.expression(8) });
+          break;
+        }
+        case 'set': {
+          this.cursor++;
+          const name = this.name();
+          this.expect('=');
+          this.store(this.model.sets, name, [this.labelSet()]);
+          break;
+        }
+        case 'progress': {
+          this.cursor++;
+          const name = this.name();
+          const domains = this.domains();
+          this.expect('=');
+          const condition = this.take('if') ? this.label() : undefined;
+          if (condition) this.expect('then');
+          this.store(this.model.progress, name, { name, domains, condition, actions: this.label() });
+          break;
+        }
+        case 'menu':
+          this.cursor++;
+          this.name();
+          this.expect('=');
+          this.label();
+          break;
+        case 'fluent': {
+          this.cursor++;
+          const name = this.name();
+          const domains = this.domains();
+          this.expect('=');
+          this.expect('<');
+          const starts = this.label();
+          this.expect(',');
+          const ends = this.label();
+          this.expect('>');
+          const initially = this.take('initially') ? this.expression(9) : undefined;
+          this.store(this.model.fluents, name, { name, domains, starts, ends, initially });
+          break;
+        }
+        case 'assert':
+          this.cursor++;
+          this.assertion();
+          break;
+        default: {
+          const definition = this.definition();
+          this.store(this.model.definitions, definition.name, definition);
+        }
+      }
+    }
+    return this.model;
+  }
+
+  private assertion() {
+    const name = this.name();
+    this.expect('=');
+    this.store(this.model.assertions, name, this.formula());
+    if (this.take('+')) this.label();
+  }
+
+  private formula(minimum = 1): FormulaExpr {
+    let left = this.formulaAtom();
+    for (let level = formulaPrecedence.get(this.current.text) ?? 0; level >= minimum; level = formulaPrecedence.get(this.current.text) ?? 0) {
+      const operation = this.tokens[this.cursor++].text;
+      left = { kind: 'binary', operation, left, right: this.formula(level + (operation === '->' ? 0 : 1)) };
+    }
+    return left;
+  }
+
+  private formulaAtom(): FormulaExpr {
+    const token = this.current;
+    switch (token.text) {
+      case '!': case '<>': case '[]': case 'X':
+        this.cursor++;
+        return { kind: 'unary', operation: token.text, body: this.formulaAtom() };
+      case 'forall': case 'exists':
+        this.cursor++;
+        return { kind: 'quantifier', every: token.text === 'forall', domains: this.domains(), body: this.formulaAtom() };
+      case '(': {
+        this.cursor++;
+        const together = this.formula();
+        this.expect(')');
+        return together;
+      }
+      default:
+        if (upper(token)) {
+          this.cursor++;
+          return { kind: 'atom', name: token, indices: this.domains() };
+        }
+        return { kind: 'atom', name: token, indices: [], action: this.label() };
+    }
+  }
+
+  private definition(): Definition {
+    const modifiers = new Set<string>();
+    while (flags.has(this.current.text)) modifiers.add(this.tokens[this.cursor++].text);
+    const composite = this.take('||');
+    const name = this.name();
+    const parameters = this.take('(') ? this.list(() => {
+      const name = this.name();
+      this.expect('=');
+      return { name, value: this.expression() };
+    }) : [];
+    if (parameters.length) this.expect(')');
+    const base = { name, parameters, flags: modifiers };
+    if (composite) {
+      this.expect('=');
+      const body = this.composite();
+      const high = this.take('<<');
+      const priority = high || this.take('>>') ? { high, labels: this.label() } : undefined;
+      const visibility = this.visibility();
+      this.expect('.');
+      return { ...base, kind: 'composite', body, priority, visibility };
+    }
+    const states = [this.stateDefinition(name)];
+    while (this.take(',')) states.push(this.stateDefinition(this.name()));
+    const additions = this.take('+') ? [this.labelSet(false)] : undefined;
+    const relabel = this.take('/') ? this.relabels() : undefined;
+    const visibility = this.visibility();
+    this.expect('.');
+    return { ...base, kind: 'process', states, additions, relabel, visibility };
+  }
+
+  private visibility(): AlphabetModifiers['visibility'] {
+    const expose = this.take('@');
+    if (!expose && !this.take('\\')) return;
+    return { expose, labels: this.label() };
+  }
+
+  private relabels(): Relabel[] {
+    this.expect('{');
+    const rules = this.list<Relabel>(() => {
+      if (this.take('forall')) return { kind: 'forall', domains: this.domains(), rules: this.relabels() };
+      const to = this.label();
+      this.expect('/');
+      return { kind: 'pair', to, from: this.label() };
+    });
+    this.expect('}');
+    return rules;
+  }
+
+  private stateDefinition(name: Token): StateDef {
+    const accepting = this.take('@');
+    const indices = this.take('.') || this.current.text === '[' ? this.label() : undefined;
+    this.expect('=');
+    return { name, accepting, indices, expression: this.state() };
+  }
+
+  private state(): StateExpr {
+    if (this.take('if')) {
+      const condition = this.expression();
+      this.expect('then');
+      const yes = this.state();
+      return { kind: 'if', condition, yes, no: this.take('else') ? this.state() : undefined };
+    }
+    if (this.take('(')) {
+      const branches = this.list(() => this.branch(), '|');
+      this.expect(')');
+      return { kind: 'choice', branches };
+    }
+    const sequence: Call[] = [];
+    let name = this.name();
+    while (this.current.text === '(' || this.current.text === ';') {
+      sequence.push({ name, args: this.args() });
+      this.expect(';');
+      name = this.name();
+    }
+    const indices = [];
+    while (this.take('[')) {
+      indices.push(this.expression());
+      this.expect(']');
+    }
+    return { kind: 'reference', name, indices, sequence };
+  }
+
+  private branch(): Branch {
+    const guard = this.take('when') ? this.expression() : undefined;
+    const action = this.label();
+    this.expect('->');
+    const next = this.startsLabel() ? { kind: 'choice' as const, branches: [this.branch()] } : this.state();
+    return { guard, action, next };
+  }
+
+  private args(): Expr[] | undefined {
+    if (!this.take('(')) return;
+    const args = this.list(() => this.expression());
+    this.expect(')');
+    return args;
+  }
+
+  private composite(): CompositeExpr {
+    if (this.take('if')) {
+      const condition = this.expression();
+      this.expect('then');
+      const yes = this.composite();
+      return { kind: 'if', condition, yes, no: this.take('else') ? this.composite() : undefined };
+    }
+    if (this.take('forall')) return { kind: 'forall', domains: this.domains(), body: this.composite() };
+    let prefix: Label | undefined;
+    let access: Label | undefined;
+    if (this.startsLabel()) {
+      const labels = this.label();
+      if (this.take('::')) {
+        access = labels;
+        if (this.startsLabel()) { prefix = this.label(); this.expect(':'); }
+      } else {
+        this.expect(':');
+        prefix = labels;
+      }
+    }
+    let part: CompositeExpr;
+    if (this.take('(')) {
+      const children = this.current.text === ')' ? [] : this.list(() => this.composite(), '||');
+      this.expect(')');
+      part = { kind: 'group', children, prefix, access };
+    } else {
+      part = { kind: 'call', name: this.name(), args: this.args(), prefix, access };
+    }
+    return { ...part, relabel: this.take('/') ? this.relabels() : undefined };
+  }
+
+  private startsLabel(ahead = 0): boolean {
+    const token = this.tokens[this.cursor + ahead];
+    return token.text === '{' || token.text === '[' || this.model.sets.has(token.text)
+      || token.kind === 'identifier' && !upper(token) && !keywords.has(token.text);
+  }
+
+  private label(): Label {
+    const parts: LabelPart[] = [];
+    do {
+      const token = this.current;
+      if (token.text === '[') {
+        parts.push({ kind: 'domain', domain: this.domain() });
+      } else if (token.text === '{' || this.model.sets.has(token.text)) {
+        parts.push(this.labelSet());
+      } else if (this.startsLabel()) {
+        if (token.text === 'tau') throw new FspError("'tau' is reserved for internal actions", token);
+        this.cursor++;
+        parts.push({ kind: 'text', token });
+      } else {
+        throw new FspError('Expected an action label', token);
+      }
+      if (this.current.text === '.' && this.startsLabel(1)) this.cursor++;
+      else if (this.current.text !== '[') break;
+    } while (true);
+    return parts;
+  }
+
+  private labelSet(allowDifference = true): LabelPart {
+    const token = this.current;
+    if (!this.take('{')) {
+      const labels = this.model.sets.get(token.text);
+      if (!labels) throw new FspError('Expected a set of action labels', token);
+      this.cursor++;
+      return { kind: 'set', token, labels: [labels], except: allowDifference ? this.setDifference() : undefined };
+    }
+    const labels = this.current.text === '}' ? [] : this.list(() => this.label());
+    this.expect('}');
+    return { kind: 'set', token, labels, except: allowDifference ? this.setDifference() : undefined };
+  }
+
+  private setDifference(): Label | undefined {
+    if (this.current.text === '\\' && (this.tokens[this.cursor + 1].text === '{' || this.model.sets.has(this.tokens[this.cursor + 1].text))) {
+      this.cursor++;
+      return [this.labelSet()];
+    }
+  }
+
+  private domains(): Domain[] {
+    const domains = [];
+    while (this.current.text === '[') domains.push(this.domain());
+    return domains;
+  }
+
+  private domain(): Domain {
+    const token = this.current;
+    this.expect('[');
+    let variable: string | undefined;
+    if (this.current.kind === 'identifier' && !upper(this.current) && this.tokens[this.cursor + 1].text === ':') {
+      variable = this.tokens[this.cursor].text;
+      this.cursor += 2;
+    }
+    const named = this.model.ranges.get(this.current.text);
+    let body: Omit<Domain, 'token' | 'variable'>;
+    if (named) {
+      this.cursor++;
+      body = named;
+    } else if (this.current.text === '{' || this.model.sets.has(this.current.text)) {
+      body = { labels: [this.labelSet()] };
+    } else {
+      const lower = this.expression();
+      body = { lower, upper: this.take('..') ? this.expression() : undefined };
+    }
+    this.expect(']');
+    return { ...body, token, variable };
+  }
+
+  private expression(minimum = 1): Expr {
+    let left = this.operand();
+    for (let level = precedence.get(this.current.text) ?? 0; level >= minimum; level = precedence.get(this.current.text) ?? 0) {
+      const token = this.tokens[this.cursor++];
+      left = { kind: 'binary', token, left, right: this.expression(level + 1) };
+    }
+    return left;
+  }
+
+  private operand(): Expr {
+    const token = this.tokens[this.cursor++];
+    switch (token.text) {
+      case '+': case '-': case '!': case '~':
+        return { kind: 'unary', token, operand: this.operand() };
+      case '(': {
+        const expr = this.expression();
+        this.expect(')');
+        return expr;
+      }
+      case '#':
+        return { kind: 'labels', token, label: this.label(), operation: 'size' };
+      case '@': {
+        this.expect('(');
+        const label = this.label();
+        this.expect(',');
+        const index = this.expression();
+        this.expect(')');
+        return { kind: 'labels', token, label, operation: 'select', index };
+      }
+    }
+    if (token.kind === 'number') return { kind: 'literal', token, value: Number(token.text) | 0 };
+    if (token.kind === 'quoted') return { kind: 'literal', token, value: token.text.slice(1) };
+    if (token.kind === 'identifier' && !keywords.has(token.text)) return { kind: 'variable', token };
+    throw new FspError('Expected an expression', token);
+  }
+}
