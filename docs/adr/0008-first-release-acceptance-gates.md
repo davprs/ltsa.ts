@@ -158,3 +158,18 @@ The retained machine-readable report distinguishes semantic matches, expected un
 - Benchmark infrastructure must establish actual production measurements against the accepted numerical targets on a recorded environment.
 - Named-model overflow and storage-quota behavior require explicit non-evicting UX and atomic persistence.
 - Strict mandatory gates, deployed-site smoke, and retained reports become part of the release workflow, not optional follow-up checks.
+
+## Evidence update: standalone-engine vertical slice (2026-12-08)
+
+Fresh development evidence was collected at code revision `387f99cd9e375abcc40dba4769b4a2900a88f92e`. This is incremental evidence for the standalone-engine and compatibility work, **not an immutable release-candidate report or release approval**.
+
+| Command | Fresh result | Evidence boundary |
+|---|---|---|
+| `npm test` | 44/44 engine and public-interface tests passed. | Includes resource outcomes, exact graph-bound certificates, and sparse/permuted opaque state and transition IDs across transformations, checks, exports, and witness/session replay. |
+| `npm run test:package` | The actual tarball passed isolated strict TypeScript and Node ESM consumers and an offline `file://` Chrome Blob Worker consumer. | Verifies root declarations, rejected internal imports, deterministic model reuse, all check families, independently validated witnesses, synchronized animation after component-only/composition-limited compilation, snapshots, exports, limits, cancellation, and atomicity. The Worker has no DOM or Java and runs with network/dynamic-script APIs disabled; its bundle contains the installed package and consumer adapter, not repository `src` or prototype code. This is one engine Worker acceptance fixture, not the production two-Worker architecture or the required two-Node-LTS matrix. |
+| `npm run test:web` | 9/9 Chrome workflows passed. | Remains main-thread prototype evidence only; it does not satisfy the production Pages, Svelte/LSP, accessibility, rendering-quality, or lifecycle gates. |
+| `LTSA_DOCKER=1 npm run test:compat` | **149 semantic matches, 44 expected unsupported, 4 reference-budget limits, 0 mismatches, and 0 reference errors across 197 comparisons.** | Expected unsupported entries remain explicit deferred valid-`menu` cases and are not semantic passes. The four limits are `chapter11_lts/AbstractPrimes.lts:APRIMES` (graph), `chapter13_lts/readwritepriorimpl.lts:RWPRIORMON` (graph), `chapter9_lts/GolfClubBounded.lts:GOLFCLUB` (graph), and `chapter9_lts/GolfClubBounded.lts:ProgressCheck` (graph); they are excluded from the match numerator and are not release-core waivers. The current runner still does not by itself establish every fresh-JVM, per-source-hash, and strict-release-manifest requirement above. |
+
+The engine deliberately minimizes by weak bisimulation while retaining exact `normal`/`end`/`error` state-kind observations. It does not reproduce classic's documented lossy minimization behavior; the independent branching discrepancy remains recorded in the [classic Java reference baseline](../research/classic-java-ltsa-reference-baseline.md). Aggregate zero-mismatch accounting must not hide either that semantic difference or the explicitly unsupported and resource-limited entries.
+
+Production frontend/Pages artifacts, LSP and two-Worker lifecycle evidence, accessibility and visual review, complete numerical resource boundaries, benchmarks, and deployed smoke remain mandatory open gates.
