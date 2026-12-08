@@ -99,8 +99,11 @@ test('all ten bundled examples compile through the workbench', { timeout: 30_000
   const names = await page.$$eval('.library .model-button', buttons => buttons.map(button => button.textContent.replace(/\s+/g, ' ').trim()));
   assert.equal(names.length, 10);
   for (let index = 0; index < names.length; index++) {
-    const examples = await page.$$('.library .model-button');
-    await examples[index].click();
+    await page.$$eval('.library .model-button', (buttons, selected) => {
+      const button = buttons[selected];
+      if (!(button instanceof HTMLButtonElement)) throw new Error(`Missing example button ${selected}`);
+      button.click();
+    }, index);
     await clickControl(page, /compile/i);
     await page.waitForFunction(() => /\d+ states?/.test(document.querySelector('.graph-meta')?.textContent ?? ''));
     assert.equal(await page.$$eval('.diagnostics .diagnostic', diagnostics => diagnostics.length), 0, `${names[index]} should compile without diagnostics`);

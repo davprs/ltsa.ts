@@ -2,6 +2,38 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as LTSA from 'ltsa.ts';
 
+function identifyGraph(graph) {
+  const payload = JSON.stringify({
+    schema: graph.schema,
+    version: graph.version,
+    initial: graph.initial,
+    states: graph.states.map(({ id, kind }) => ({ id, kind })).sort((left, right) => left.id - right.id),
+    transitions: graph.transitions.map(({ id, from, action, to }) => ({ from, action, to, id }))
+      .sort((left, right) => left.id - right.id),
+    alphabet: [...graph.alphabet].sort(),
+  });
+  let hash = 0xcbf29ce484222325n;
+  for (let index = 0; index < payload.length; index++) {
+    hash ^= BigInt(payload.charCodeAt(index));
+    hash = hash * 0x100000001b3n & 0xffffffffffffffffn;
+  }
+  return `g${hash.toString(16).padStart(16, '0')}`;
+}
+
+function withOpaqueIds(graph) {
+  const states = new Map(graph.states.map((state, index) => [state.id, 41 + index * 53]));
+  const transitions = new Map(graph.transitions.map((edge, index) => [edge.id, 701 + index * 29]));
+  const mapped = {
+    ...graph,
+    initial: states.get(graph.initial),
+    states: graph.states.map(state => ({ ...state, id: states.get(state.id) })).reverse(),
+    transitions: graph.transitions.map(edge => ({
+      ...edge, id: transitions.get(edge.id), from: states.get(edge.from), to: states.get(edge.to),
+    })).reverse(),
+  };
+  return { ...mapped, id: identifyGraph(mapped) };
+}
+
 test('the package entry point supports direct engine use without the workbench', () => {
   const result = LTSA.compile(`
     SWITCH = (on -> off -> SWITCH).
@@ -197,6 +229,68 @@ test('derived inspection witnesses record limited claims and validate independen
   }).ok, false);
   const session = LTSA.createTraversalSession(compiled.lts).value;
   assert.equal(session.loadWitness(avoidance.witness).ok, true);
+});
+
+test('opaque sparse state and transition IDs survive every graph operation and witness replay', () => {
+  const compiled = LTSA.compile(`
+    P = (a -> Q | a -> R | spin -> P), Q = (b -> Q), R = (b -> STOP) \\ {spin}.
+    progress B = {b}
+    assert A = <>a
+  `);
+  const graph = withOpaqueIds(compiled.lts);
+  const before = JSON.stringify(graph);
+  assert.equal(LTSA.validateGraphDocument(graph).ok, true);
+  assert.notEqual(graph.initial, 0);
+  assert.equal(graph.states.some((state, index) => state.id === index), false);
+
+  for (const operation of [LTSA.minimize, LTSA.determinize]) {
+    const transformed = operation(graph);
+    assert.equal(transformed.ok, true, `${operation.name}: ${JSON.stringify(transformed)}`);
+    assert.equal(transformed.value.provenance.source, graph.id);
+    assert.equal(LTSA.validateGraphDocument(transformed.value).ok, true);
+  }
+
+  const safety = LTSA.checkSafety(graph);
+  assert.equal(safety.kind, 'violation', JSON.stringify(safety));
+  assert.equal(safety.graph, graph.id);
+  assert.ok(graph.states.some(state => state.id === safety.state));
+  assert.equal(LTSA.validateWitness(graph, safety.witness).ok, true);
+
+  const progress = LTSA.checkProgress(compiled.model, { graph });
+  assert.equal(progress.kind, 'violation', JSON.stringify(progress));
+  for (const obligation of progress.obligations) {
+    if (obligation.kind !== 'violation') continue;
+    for (const witness of obligation.witnesses) {
+      assert.equal(witness.graph, graph.id);
+      assert.deepEqual(witness.terminal.states, [...witness.terminal.states].sort((left, right) => left - right));
+      assert.ok(witness.terminal.states.every(id => graph.states.some(state => state.id === id)));
+      assert.equal(LTSA.validateWitness(graph, witness).ok, true, JSON.stringify(witness));
+    }
+  }
+
+  const assertion = LTSA.checkAssertion(compiled.model, 'A', { graph, fairChoice: false });
+  assert.equal(assertion.kind, 'violation', JSON.stringify(assertion));
+  assert.equal(LTSA.validateWitness(graph, assertion.witness).ok, true);
+  const internal = LTSA.inspectInternalActionCycle(graph);
+  assert.equal(internal.kind, 'violation', JSON.stringify(internal));
+  assert.equal(LTSA.validateWitness(graph, internal.witness).ok, true);
+  const avoidance = LTSA.inspectActionAvoidance(graph, ['a']);
+  assert.equal(avoidance.kind, 'violation', JSON.stringify(avoidance));
+  assert.equal(LTSA.validateWitness(graph, avoidance.witness).ok, true);
+
+  const created = LTSA.createTraversalSession(graph);
+  assert.equal(created.ok, true, JSON.stringify(created));
+  const session = created.value;
+  const selected = session.eligibleTransitions()[0];
+  assert.equal(session.step(selected.id).ok, true);
+  const snapshot = JSON.parse(JSON.stringify(session.snapshot()));
+  assert.equal(snapshot.currentState, selected.to);
+  const restored = LTSA.createTraversalSession(graph, snapshot);
+  assert.equal(restored.ok, true, JSON.stringify(restored));
+  assert.deepEqual(restored.value.snapshot(), snapshot);
+  assert.ok(LTSA.exportAUT(graph).value.startsWith(`des(${graph.initial},`));
+  assert.ok(LTSA.exportDOT(graph).value.includes(`state_${graph.initial}`));
+  assert.equal(JSON.stringify(graph), before, 'operations must not normalize or mutate the caller document');
 });
 
 test('all check families honor deterministic limits and cooperative cancellation', () => {

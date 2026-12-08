@@ -4,6 +4,8 @@ import type { Diagnostic } from './diagnostics.js';
 import { TAU } from './graph.js';
 import { validateGraphDocument } from './graph-document.js';
 import type { Lts, Transition } from './graph-document.js';
+import { projectGraph } from './graph-projection.js';
+import type { GraphProjection } from './graph-projection.js';
 import { findAssertionCounterexample } from './ltl.js';
 import { compiledModelBinding } from './model.js';
 import type { CompiledModel } from './model.js';
@@ -147,9 +149,10 @@ export function checkProgress(model: CompiledModel, options: ProgressCheckOption
     };
   }
   const control = new WorkBudget('Progress check', options.maxSteps ?? DEFAULT_MAX_STEPS, options.shouldCancel);
+  const projection = projectGraph(graph);
   let violations: ReturnType<typeof findProgressViolations>;
   try {
-    violations = findProgressViolations(graph, properties, control);
+    violations = findProgressViolations(projection.dense, properties, control);
   } catch (error) {
     if (!(error instanceof ResourceFailure)) throw error;
     return {
@@ -157,9 +160,6 @@ export function checkProgress(model: CompiledModel, options: ProgressCheckOption
       diagnostics: [resourceDiagnostic(error, 'checkProgress', graph.id)],
     };
   }
-  const transitions = new Map(graph.transitions.map(edge => [`${edge.from}\0${edge.action}\0${edge.to}`, edge]));
-  const project = (edges: readonly { from: number; action: string; to: number }[]) =>
-    edges.map(edge => transitions.get(`${edge.from}\0${edge.action}\0${edge.to}`)!);
   const obligations: ProgressObligationResult[] = properties.map(property => {
     const witnesses: ProgressWitness[] = violations.filter(violation => violation.property === property.name)
       .map(violation => ({
@@ -169,10 +169,11 @@ export function checkProgress(model: CompiledModel, options: ProgressCheckOption
           actions: [...property.actions], ...(property.condition ? { condition: [...property.condition] } : {}),
         },
         terminal: {
-          states: [...violation.states], actions: [...violation.actions],
-          ...(violation.terminalState ? { state: { ...violation.terminalState } } : {}),
+          states: violation.states.map(state => projection.state(state).id).sort((left, right) => left - right),
+          actions: [...violation.actions],
+          ...(violation.terminalState ? { state: { ...projection.state(violation.terminalState.id) } } : {}),
         },
-        prefix: project(violation.prefix), cycle: project(violation.cycle),
+        prefix: projection.transitions(violation.prefix), cycle: projection.transitions(violation.cycle),
       }));
     return witnesses.length ? { property: property.name, kind: 'violation', witnesses }
       : { property: property.name, kind: 'satisfied' };
@@ -257,10 +258,11 @@ export function checkAssertion(model: CompiledModel, assertionName: string, opti
     };
   }
   const graph = valid.value;
+  const projection = projectGraph(graph);
   const control = new WorkBudget(`Assertion '${assertionName}'`, options.maxSteps ?? DEFAULT_MAX_STEPS, options.shouldCancel);
   let result: ReturnType<typeof findAssertionCounterexample>;
   try {
-    result = findAssertionCounterexample(graph, assertion, {
+    result = findAssertionCounterexample(projection.dense, assertion, {
       fairChoice, maxStates: options.maxStates ?? DEFAULT_MAX_STATES, control,
     });
   } catch (error) {
@@ -280,7 +282,7 @@ export function checkAssertion(model: CompiledModel, assertionName: string, opti
     };
   }
   if (result.kind === 'satisfied') return { kind: 'satisfied', ...base, graph: graph.id, statistics: result.statistics };
-  const { prefix, cycle } = projectWalk(graph, result);
+  const { prefix, cycle } = projectWalk(projection, result);
   const names = (valuation: bigint) => propositions.flatMap((proposition, index) =>
     valuation & (1n << BigInt(index)) ? [proposition.name] : []);
   const terminalState = prefix.at(-1)?.to ?? graph.initial;
@@ -311,11 +313,8 @@ export type ActionAvoidanceResult = DerivedResultBase & { readonly avoidedAction
   | { readonly kind: 'inconclusive'; readonly inspection: 'action-avoidance'; readonly diagnostics: readonly Diagnostic[] }
 );
 
-function projectWalk(graph: Lts, walk: CycleWitness): { prefix: Transition[]; cycle: Transition[] } {
-  const transitions = new Map(graph.transitions.map(edge => [`${edge.from}\0${edge.action}\0${edge.to}`, edge]));
-  const project = (edges: readonly { from: number; action: string; to: number }[]) =>
-    edges.map(edge => transitions.get(`${edge.from}\0${edge.action}\0${edge.to}`)!);
-  return { prefix: project(walk.prefix), cycle: project(walk.cycle) };
+function projectWalk(projection: GraphProjection, walk: CycleWitness): { prefix: Transition[]; cycle: Transition[] } {
+  return { prefix: projection.transitions(walk.prefix), cycle: projection.transitions(walk.cycle) };
 }
 
 export function inspectInternalActionCycle(document: unknown, options: CheckOptions = {}): InternalActionCycleResult {
@@ -336,9 +335,10 @@ export function inspectInternalActionCycle(document: unknown, options: CheckOpti
     };
   }
   const control = new WorkBudget('Internal-action cycle inspection', options.maxSteps ?? DEFAULT_MAX_STEPS, options.shouldCancel);
+  const projection = projectGraph(graph);
   let walk: CycleWitness | undefined;
   try {
-    walk = findInternalActionCycle(graph, control);
+    walk = findInternalActionCycle(projection.dense, control);
   } catch (error) {
     if (!(error instanceof ResourceFailure)) throw error;
     return {
@@ -352,7 +352,7 @@ export function inspectInternalActionCycle(document: unknown, options: CheckOpti
     assumptions: { fairChoice: null }, statistics: control.statistics,
   };
   if (!walk) return { kind: 'satisfied', ...base };
-  const { prefix, cycle } = projectWalk(graph, walk);
+  const { prefix, cycle } = projectWalk(projection, walk);
   const states = new Set(cycle.flatMap(edge => [edge.from, edge.to]));
   const visibleExits = graph.transitions.filter(edge => states.has(edge.from) && edge.action !== TAU);
   const witness: InternalActionCycleWitness = {
@@ -385,9 +385,10 @@ export function inspectActionAvoidance(document: unknown, actions: readonly stri
   }
   const avoidedActions = [...new Set(actions)].sort();
   const control = new WorkBudget('Action-avoidance inspection', options.maxSteps ?? DEFAULT_MAX_STEPS, options.shouldCancel);
+  const projection = projectGraph(graph);
   let walk: CycleWitness | undefined;
   try {
-    walk = findActionAvoidance(graph, avoidedActions, control);
+    walk = findActionAvoidance(projection.dense, avoidedActions, control);
   } catch (error) {
     if (!(error instanceof ResourceFailure)) throw error;
     return {
@@ -403,7 +404,7 @@ export function inspectActionAvoidance(document: unknown, actions: readonly stri
   if (!walk) return { kind: 'satisfied', ...base };
   const witness: ActionAvoidanceWitness = {
     schema: WITNESS_SCHEMA, version: WITNESS_VERSION, kind: 'action-avoidance', graph: graph.id,
-    assumptions: { fairChoice: null }, avoidedActions, ...projectWalk(graph, walk),
+    assumptions: { fairChoice: null }, avoidedActions, ...projectWalk(projection, walk),
   };
   return { kind: 'violation', ...base, witness };
 }

@@ -2,6 +2,7 @@ import { Compiler } from './compiler.js';
 import type { Diagnostic, OperationResult } from './diagnostics.js';
 import { createGraphDocument, validateGraphDocument } from './graph-document.js';
 import type { Lts } from './graph-document.js';
+import { projectGraph } from './graph-projection.js';
 import { bindCompiledModel } from './model.js';
 import type { CompiledModel, CompositionOutcome } from './model.js';
 import { FspError, parse, UnsupportedConstructError } from './syntax.js';
@@ -73,7 +74,7 @@ export function minimize(graph: Lts, options: TransformOptions = {}): OperationR
   try {
     return {
       ok: true,
-      value: createGraphDocument(minimizeGraph(graph, budget.value, options.maxStates ?? DEFAULT_MAX_STATES), {
+      value: createGraphDocument(minimizeGraph(projectGraph(graph).dense, budget.value, options.maxStates ?? DEFAULT_MAX_STATES), {
         kind: 'minimized', source: graph.id,
       }),
     };
@@ -91,7 +92,7 @@ export function determinize(graph: Lts, options: TransformOptions = {}): Operati
   try {
     return {
       ok: true,
-      value: createGraphDocument(determinizeGraph(graph, budget.value, options.maxStates ?? DEFAULT_MAX_STATES), {
+      value: createGraphDocument(determinizeGraph(projectGraph(graph).dense, budget.value, options.maxStates ?? DEFAULT_MAX_STATES), {
         kind: 'determinized', source: graph.id,
       }),
     };
