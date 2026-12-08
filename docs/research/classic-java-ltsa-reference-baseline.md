@@ -240,6 +240,29 @@ ac73a688dca602275b4c8eec21f686b095afe08901e601224aa6965e26670a4c  chapter14_lts/
 
 These candidates cover the requested operations without claiming that all 98 models were executed. The next implementation-owned fixtures should record the same target/options/observable fields and should be selected incrementally as syntax support lands.
 
+### 6.3 Independently authored default-progress probes
+
+Two additional micro-models were run through the same hash-pinned V3.0 JAR and headless bridge on 2026-12-08. They are repository-owned probe inputs, not upstream examples. Each ran in a fresh compiler session with target `P` and operation `progress`.
+
+Without declarations:
+
+```fsp
+P = (spin -> P | serve -> END).
+```
+
+V3.0 reported `Progress violation for actions: {serve, spin}`, with prefix `serve`, an empty cycle, and actions in terminal set `{}`. This demonstrates that the no-declaration fallback is **one obligation containing the whole target alphabet**, not one independent obligation per action. It also demonstrates that a successful-`END` singleton can be reported as an empty terminal-set violation even though Safety treats `END` as successful termination.
+
+With a declaration:
+
+```fsp
+P = (spin -> P | serve -> END).
+progress SERVE = {serve}
+```
+
+V3.0 reported `Progress violation: SERVE`, again with prefix `serve`, an empty cycle, and actions in terminal set `{}`. Therefore empty terminal states are not unconditionally excluded from classic Progress. A terminal witness must distinguish this empty-cycle case from an infinite lasso and must preserve the terminal state's `END` kind rather than relabelling it as deadlock.
+
+These observations were captured as decision evidence for [Define first-release verification checks and witnesses](https://github.com/davprs/ltsa.ts/issues/6). They expose two differences in the recovered TypeScript implementation at the time of the probe: its fallback creates one obligation per alphabet action, and its component loop skips terminal states with no outgoing transitions.
+
 ## 7. Is there an upstream classic regression suite?
 
 **None was found in the inspected official distributions or preserved classic source trees.** This is a bounded search result, not proof that a private or unpublished suite never existed.

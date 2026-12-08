@@ -123,3 +123,51 @@ The Aldebaran graph interchange format used for classic-compatible export. AUT e
 ## DOT
 
 A presentation-oriented graph diagram interchange format. DOT export may feed Graphviz or another renderer, but DOT layout and textual formatting are not the LTS semantic oracle.
+
+## Satisfied, violation, and inconclusive
+
+The three verification verdicts. **Satisfied** requires exhaustive checking under the recorded assumptions; **violation** requires a valid counterexample certificate; **inconclusive** means a limit, cancellation, unsupported mode, or incomplete search prevented a conclusive result. Incomplete exploration is never reported as safe. See [ADR 0003](docs/adr/0003-verification-checks-and-witnesses.md).
+
+## Safety
+
+A breadth-first check for a shortest reachable trace to an explicit `ERROR` or a normal deadlocked state. Successful `END` is not a Safety deadlock.
+
+## Progress obligation
+
+A named set of actions, at least one of which must occur in a fair infinite execution. Parameterized declarations expand into distinct obligations. Without declarations, classic V3.0 uses one default obligation containing the whole target alphabet.
+
+## Fair Choice
+
+The classic fairness assumption: if a choice over a set of transitions is executed infinitely often, every transition in that set is executed infinitely often. Progress always uses Fair Choice; LTL records whether it is enabled; derived cycle inspections make no such assumption by default.
+
+## Terminal strongly connected component
+
+A strongly connected component with no transition leaving it. Classic Progress examines these terminal SCCs rather than treating every reachable cycle as a fair-progress violation. Singleton `STOP`, deadlock, and successful-`END` states are included.
+
+## Terminal-set witness
+
+A Progress certificate identifying a terminal SCC, its states and actions, a shortest prefix, and a closed walk. A nonempty closed walk covers every SCC transition to demonstrate Fair Choice. A zero-edge terminal state has an explicitly empty cycle.
+
+## Lasso
+
+An infinite-execution counterexample represented by a finite prefix followed by a nonempty repeatable cycle. LTL witnesses may use a lasso or an explicit terminal-stuttering representation.
+
+## Terminal stuttering
+
+An assertion counterexample that remains in a terminal state and repeats its final valuation indefinitely. It is distinct from a Progress empty-terminal witness, although both require explicit handling rather than a fabricated transition.
+
+## Witness certificate
+
+A JSON-compatible, independently replayable witness containing graph identity, assumptions, contiguous model transitions, witness kind, and any SCC or valuation evidence required by its check. Certificates are validated before traversal or animation loads them.
+
+## Witness provenance
+
+The exact graph and analysis options to which a witness belongs. Minimized or determinized witnesses use their input graph's state IDs and are not automatically replayed against the original LTS.
+
+## Potential internal-action cycle
+
+A derived diagnostic consisting of a reachable tau-only closed walk with no default fairness assumption. It records visible exits and is not automatically a fair-choice livelock.
+
+## Action-avoiding execution
+
+A derived diagnostic consisting of a reachable closed walk that avoids a requested action set. Alone it does not prove Fair Choice, infinite enablement, or model-level starvation.
