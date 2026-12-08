@@ -1,5 +1,5 @@
 import { outgoing, TAU } from './graph.js';
-import type { Lts, Transition } from './graph.js';
+import type { Lts, State, Transition } from './graph.js';
 
 export type SafetyResult = { readonly kind: 'safe' } | {
   readonly kind: 'deadlock' | 'error';
@@ -43,7 +43,12 @@ export interface CycleWitness {
   readonly cycle: readonly Transition[];
 }
 
-export type ProgressViolation = CycleWitness & { readonly property: string };
+export type ProgressViolation = CycleWitness & {
+  readonly property: string;
+  readonly states: readonly number[];
+  readonly actions: readonly string[];
+  readonly terminalState?: State;
+};
 
 /** Iterative Kosaraju: graph checks do not use the JS call stack for model depth. */
 export function components(edges: readonly Transition[][]): number[][] {
@@ -93,22 +98,54 @@ function witness(initial: number, graph: readonly Transition[][], cycleGraph: re
   if (back) return { prefix: prefix.trace, cycle: [edge, ...back.trace] };
 }
 
+function terminalWitness(initial: number, graph: readonly Transition[][],
+  component: ReadonlySet<number>, states: readonly number[]): CycleWitness | undefined {
+  const prefix = search(initial, graph, state => component.has(state));
+  if (!prefix) return;
+  const within = graph.map((list, state) => component.has(state) ? list.filter(step => component.has(step.to)) : []);
+  const start = prefix.state;
+  const cycle: Transition[] = [];
+  let current = start;
+  for (const state of states) {
+    for (const edge of within[state]) {
+      const path = search(current, within, candidate => candidate === edge.from);
+      if (!path) return;
+      cycle.push(...path.trace, edge);
+      current = edge.to;
+    }
+  }
+  const back = search(current, within, state => state === start);
+  if (!back) return;
+  cycle.push(...back.trace);
+  return { prefix: prefix.trace, cycle };
+}
+
 /** LTSA progress uses terminal strongly connected components (fair choice). */
 export function checkProgress(lts: Lts, properties?: readonly ProgressProperty[]): readonly ProgressViolation[] {
   const edges = outgoing(lts);
-  const checks = properties?.length ? properties : lts.alphabet.map(action => ({ name: action, actions: [action], condition: undefined }));
+  const checks = properties?.length ? properties : [{ name: 'DEFAULT', actions: lts.alphabet, condition: undefined }];
   const violations: ProgressViolation[] = [];
   for (const group of components(edges)) {
     const ids = new Set(group);
-    const steps = group.flatMap(state => edges[state]);
-    if (!steps.length || steps.some(edge => !ids.has(edge.to))) continue;
+    const states = [...ids].sort((left, right) => left - right);
+    const steps = states.flatMap(state => edges[state]);
+    if (steps.some(edge => !ids.has(edge.to))) continue;
     const alphabet = new Set(steps.map(edge => edge.action));
-    for (const { name, actions, condition } of checks) {
-      if (actions.some(action => alphabet.has(action))) continue;
-      const example = condition ? steps.find(edge => condition.includes(edge.action)) : steps[0];
-      if (!example) continue;
-      const walk = witness(lts.initial, edges, edges, ids, example);
-      if (walk) violations.push({ property: name, ...walk });
+    const actions = [...alphabet].sort();
+    for (const { name, actions: required, condition } of checks) {
+      if (required.some(action => alphabet.has(action))) continue;
+      if (condition && !steps.some(edge => condition.includes(edge.action))) continue;
+      if (!steps.length) {
+        const state = states[0];
+        const prefix = search(lts.initial, edges, candidate => candidate === state);
+        if (prefix) violations.push({
+          property: name, states, actions, prefix: prefix.trace, cycle: [],
+          terminalState: { id: state, kind: lts.states[state].kind },
+        });
+        continue;
+      }
+      const walk = terminalWitness(lts.initial, edges, ids, states);
+      if (walk) violations.push({ property: name, states, actions, ...walk });
     }
   }
   return violations;

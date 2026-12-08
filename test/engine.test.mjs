@@ -110,13 +110,81 @@ test('named ranges retain their declaration scope when parameters shadow global 
   assert.deepEqual(result.lts.transitions.map(edge => edge.action), ['a.0', 'a.1']);
 });
 
-test('progress, starvation, and livelock distinguish fairness and silence', () => {
+test('default Progress uses one aggregate whole-alphabet obligation', () => {
+  const result = compile('P = (spin -> P) + {ghost}.');
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.deepEqual(result.lts.alphabet, ['ghost', 'spin']);
+  assert.deepEqual(checkProgress(result.lts), []);
+
+  const ending = compile('P = (spin -> P | serve -> END).');
+  assert.equal(ending.ok, true, JSON.stringify(ending));
+  const violations = checkProgress(ending.lts);
+  assert.equal(violations.length, 1, JSON.stringify(violations));
+  assert.equal(violations[0].property, 'DEFAULT');
+  assert.deepEqual(violations[0].prefix.map(edge => edge.action), ['serve']);
+  assert.deepEqual(violations[0].cycle, []);
+  assert.deepEqual(violations[0].actions, []);
+  assert.equal(violations[0].terminalState.kind, 'end');
+});
+
+test('Progress reports successful END as an empty terminal-set violation without calling it deadlock', () => {
   const result = compile(`
-    P = (spin -> P | serve -> END) \\ {spin}.
-    progress SERVICE = {serve}
+    P = (spin -> P | serve -> END).
+    progress SERVE = {serve}
   `);
   assert.equal(result.ok, true, JSON.stringify(result));
-  assert.deepEqual(checkProgress(result.lts, result.progress), []);
+  const violations = checkProgress(result.lts, result.progress);
+  assert.equal(violations.length, 1, JSON.stringify(violations));
+  const violation = violations[0];
+  const terminal = result.lts.states.find(state => state.kind === 'end');
+  assert.equal(violation.property, 'SERVE');
+  assert.deepEqual(violation.prefix.map(edge => edge.action), ['serve']);
+  assert.deepEqual(violation.cycle, []);
+  assert.deepEqual(violation.states, [terminal.id]);
+  assert.deepEqual(violation.actions, []);
+  assert.deepEqual(violation.terminalState, { id: terminal.id, kind: 'end' });
+  assert.equal(checkSafety(result.lts).kind, 'safe');
+});
+
+test('Progress certificates cover every transition in a nonempty terminal SCC', () => {
+  const result = compile(`
+    P = (a -> Q | b -> P),
+    Q = (c -> P | d -> Q).
+    progress NEVER = {never}
+  `);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  const violations = checkProgress(result.lts, result.progress);
+  assert.equal(violations.length, 1, JSON.stringify(violations));
+  const witness = violations[0];
+  assert.deepEqual(witness.prefix, []);
+  assert.deepEqual(witness.states, [0, 1]);
+  assert.deepEqual(witness.actions, ['a', 'b', 'c', 'd']);
+  assert.equal(witness.terminalState, undefined);
+  assert.equal(witness.cycle.at(-1).to, witness.cycle[0].from);
+
+  const covered = new Set(witness.cycle.map(({ from, action, to }) => `${from}:${action}:${to}`));
+  for (const edge of result.lts.transitions) {
+    assert.ok(covered.has(`${edge.from}:${edge.action}:${edge.to}`), `missing ${edge.action} from Fair Choice walk`);
+  }
+});
+
+test('Progress preserves initial STOP and END terminal kinds with empty prefixes and cycles', () => {
+  for (const [body, kind] of [['STOP', 'normal'], ['END', 'end']]) {
+    const result = compile(`P = ${body}.\nprogress SERVE = {serve}`);
+    assert.equal(result.ok, true, JSON.stringify(result));
+    const violations = checkProgress(result.lts, result.progress);
+    assert.equal(violations.length, 1, `${body}: ${JSON.stringify(violations)}`);
+    assert.deepEqual(violations[0].prefix, []);
+    assert.deepEqual(violations[0].cycle, []);
+    assert.deepEqual(violations[0].states, [result.lts.initial]);
+    assert.deepEqual(violations[0].actions, []);
+    assert.deepEqual(violations[0].terminalState, { id: result.lts.initial, kind });
+  }
+});
+
+test('derived cycle inspections distinguish action avoidance and internal silence', () => {
+  const result = compile('P = (spin -> P | serve -> END) \\ {spin}.');
+  assert.equal(result.ok, true, JSON.stringify(result));
   const starvation = checkStarvation(result.lts, ['serve']);
   assert.deepEqual(starvation.cycle.map(({ from, action, to }) => ({ from, action, to })), [{ from: 0, action: 'tau', to: 0 }]);
   assert.deepEqual(checkLivelock(result.lts), starvation);
