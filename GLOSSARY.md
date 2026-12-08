@@ -98,11 +98,11 @@ An operation that either returns a complete valid output graph or reports an exp
 
 ## Graph traversal
 
-An engine session over one LTS that exposes current and initial states, enabled transitions, visited states, last transition, and a history cursor. It supports reset, transition-specific stepping, back, forward, branching, and validated witness loading.
+An engine session over one LTS that exposes current and initial states, enabled transitions, visited states, last transition, and a history cursor. It supports reset, transition-specific stepping, back, forward, branching, and validated witness loading. The workbench calls this interaction **Explore graph**.
 
 ## Synchronized component animation
 
-Classic-style interactive execution over the component LTSs of a composition, without requiring exhaustive construction of the composed LTS. Shared actions update all required participants; independent actions update only their participants. This is distinct from stepping through an already-composed graph.
+Classic-style interactive execution over the component LTSs of a composition, without requiring exhaustive construction of the composed LTS. Shared actions update all required participants; independent actions update only their participants. The workbench calls this interaction **Animate components**; it is distinct from stepping through an already-composed graph.
 
 ## Automatic Run
 
@@ -271,3 +271,23 @@ The translation layer from a renderer-neutral graph document and traversal overl
 ## Source-centered persistence
 
 The browser-storage policy in which named source documents, targets, and settings are the durable truth. Generated graphs, internal models, caches, and live Worker state are reconstructed rather than becoming required persistence formats; import/export remains available when storage fails.
+
+## Guided example
+
+An immutable, versioned FSP model with a learning goal, prerequisites, target, suggested experiment, validated expected outcome, and next step. Homepage, introduction, and workbench links identify the same guided example rather than maintaining separate source copies.
+
+## Example draft
+
+Learner-owned source derived from a guided example while retaining its example identity and revision. Editing or resetting the draft never changes the guided example or another named model.
+
+## Outdated analysis
+
+A graph, verdict, witness, traversal session, or export candidate computed from source or a target other than the active document's current values. It may remain visible with explicit provenance, but it is not current semantic evidence.
+
+## Graph view
+
+One selected semantic graph—Original, Minimized, or Determinized—with its own graph identity and traversal session. Graph versus Text is a presentation choice within a graph view, not another semantic transformation.
+
+## Semantic export
+
+A JSON, AUT, DOT, or witness-certificate export whose identity and assumptions match a current successful graph or verification result. Source export is deliberately separate and remains available for invalid or uncompiled text.
