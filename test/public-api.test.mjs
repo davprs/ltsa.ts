@@ -107,6 +107,56 @@ test('traversal snapshots restore validated history without sharing live cursors
   assert.equal(unsupported.diagnostics[0].code, 'unsupported-schema');
 });
 
+test('component animation synchronizes shared actions without exhaustive composition', () => {
+  const compiled = LTSA.compile(`
+    A = (ready -> work -> A | local -> A).
+    B = (ready -> first -> B | ready -> second -> B).
+    ||SYSTEM = (A || B).
+  `, 'SYSTEM', { componentOnly: true });
+  assert.equal(compiled.ok, true, JSON.stringify(compiled));
+  assert.equal(compiled.lts, undefined);
+  const created = LTSA.createAnimationSession(compiled.model);
+  assert.equal(created.ok, true, JSON.stringify(created));
+  const session = created.value;
+  const eligible = session.eligibleAlternatives();
+  const local = eligible.find(alternative => alternative.action === 'local');
+  const ready = eligible.filter(alternative => alternative.action === 'ready');
+  assert.ok(local);
+  assert.equal(ready.length, 2, 'both synchronized nondeterministic outcomes must be explicit');
+  assert.deepEqual(local.participants, [0]);
+  assert.deepEqual(local.resultingStates, [0, 0]);
+  for (const alternative of ready) assert.deepEqual(alternative.participants, [0, 1]);
+
+  assert.equal(session.step(local.id).ok, true);
+  assert.deepEqual(session.snapshot().componentStates, [0, 0]);
+  assert.deepEqual(session.snapshot().overlay.participatingComponents, [0]);
+  const stepped = session.step(ready[0].id);
+  assert.equal(stepped.ok, true, JSON.stringify(stepped));
+  assert.deepEqual(session.snapshot().componentStates, ready[0].resultingStates);
+  assert.deepEqual(session.snapshot().overlay.participatingComponents, [0, 1]);
+  assert.equal(session.back().ok, true);
+  assert.deepEqual(session.snapshot().componentStates, [0, 0]);
+  assert.equal(session.forward().ok, true);
+  assert.deepEqual(session.snapshot().componentStates, ready[0].resultingStates);
+
+  session.back();
+  const snapshot = JSON.parse(JSON.stringify(session.snapshot()));
+  const restoredResult = LTSA.createAnimationSession(compiled.model, snapshot);
+  assert.equal(restoredResult.ok, true, JSON.stringify(restoredResult));
+  const restored = restoredResult.value;
+  assert.deepEqual(restored.snapshot(), snapshot);
+  assert.equal(session.forward().ok, true);
+  assert.equal(restored.snapshot().cursor, snapshot.cursor, 'animation cursors must be independent');
+  const invalid = LTSA.createAnimationSession(compiled.model, {
+    ...snapshot, componentStates: [999, 999],
+  });
+  assert.equal(invalid.ok, false);
+  assert.equal(invalid.diagnostics[0].code, 'invalid-snapshot');
+  const unsupported = LTSA.createAnimationSession(compiled.model, { ...snapshot, version: 2 });
+  assert.equal(unsupported.ok, false);
+  assert.equal(unsupported.diagnostics[0].code, 'unsupported-schema');
+});
+
 test('compiled graphs have deterministic versioned identities independent of display names', () => {
   const first = LTSA.compile('P = (go -> P).');
   const second = LTSA.compile('Q = (go -> Q).');

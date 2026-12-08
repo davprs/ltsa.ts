@@ -14,6 +14,7 @@ export interface Diagnostic {
   readonly span: SourceSpan | null;
   readonly operation?: string;
   readonly graph?: string;
+  readonly target?: string;
   readonly construct?: string;
 }
 

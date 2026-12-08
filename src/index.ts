@@ -22,6 +22,10 @@ export type { Assertion, AssertionOptions, AssertionResult } from './ltl.js';
 export type { AssertionMetadata, CompiledModel, CompositionOutcome } from './model.js';
 export { createTraversalSession, TRAVERSAL_SCHEMA, TRAVERSAL_VERSION } from './traversal.js';
 export type { TraversalOverlay, TraversalSession, TraversalSnapshot } from './traversal.js';
+export { ANIMATION_SCHEMA, ANIMATION_VERSION, createAnimationSession } from './animation.js';
+export type {
+  AnimationAlternative, AnimationOverlay, AnimationSession, AnimationSnapshot, AnimationStep,
+} from './animation.js';
 
 function transformationFailure(operation: string, graph: Lts, error: GraphLimitError): OperationResult<never> {
   return {
