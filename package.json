@@ -1,0 +1,24 @@
+{
+  "name": "ltsa.ts",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    "types": "./dist/index.d.ts",
+    "default": "./dist/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "test:compat": "npm run build && node test/reference/compatibility.mjs",
+    "test:web": "npm run prototype && node --test test/browser/workbench.mjs",
+    "prototype": "npm run build && node prototype/build.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "puppeteer": "^26.0.0",
+    "typescript": "^5.9.3"
+  }
+}
