@@ -3,6 +3,7 @@ import { TAU } from './graph.js';
 import type { Lts, Transition } from './graph-document.js';
 import { compiledModelBinding } from './model.js';
 import type { CompiledModel } from './model.js';
+import { validateWitness } from './witness.js';
 
 export const ANIMATION_SCHEMA = 'ltsa.animation' as const;
 export const ANIMATION_VERSION = 1 as const;
@@ -43,6 +44,7 @@ export interface AnimationSession {
   back(): OperationResult<AnimationSnapshot>;
   forward(): OperationResult<AnimationSnapshot>;
   reset(): AnimationSnapshot;
+  loadWitness(witness: unknown): OperationResult<AnimationSnapshot>;
 }
 
 function failure(model: CompiledModel, message: string): OperationResult<never> {
@@ -121,6 +123,59 @@ class ComponentAnimationSession implements AnimationSession {
     this.history = [];
     this.cursor = 0;
     return this.snapshot();
+  }
+
+  loadWitness(witness: unknown): OperationResult<AnimationSnapshot> {
+    const original = compiledModelBinding(this.model)?.original;
+    if (!original) {
+      return {
+        ok: false,
+        diagnostics: [{
+          code: 'graph-unavailable', severity: 'error', span: null, target: this.model.target,
+          message: 'Animation witness loading requires the model\'s completed original graph; component animation remains available for manual stepping',
+        }],
+      };
+    }
+    const valid = validateWitness(original, witness);
+    if (!valid.ok) return valid;
+    const actions = [...valid.value.prefix, ...valid.value.cycle].map(edge => edge.action);
+    let paths: { states: readonly number[]; history: AnimationStep[] }[] = [{
+      states: this.model.components.map(graph => graph.initial), history: [],
+    }];
+    for (const action of actions) {
+      // Two histories per component-state tuple are sufficient to preserve ambiguity without exponential path growth.
+      const next = new Map<string, { states: readonly number[]; histories: AnimationStep[][] }>();
+      for (const path of paths) {
+        for (const alternative of this.alternatives(path.states).filter(candidate => candidate.action === action)) {
+          const key = alternative.resultingStates.join(',');
+          const bucket = next.get(key) ?? { states: alternative.resultingStates, histories: [] };
+          if (bucket.histories.length < 2) bucket.histories.push([...path.history, stepOf(alternative)]);
+          next.set(key, bucket);
+        }
+      }
+      paths = [...next.values()].flatMap(bucket => bucket.histories.map(history => ({ states: bucket.states, history })));
+      if (!paths.length) {
+        return {
+          ok: false,
+          diagnostics: [{
+            code: 'invalid-session-step', severity: 'error', span: null, graph: original.id, target: this.model.target,
+            message: 'Witness actions cannot be replayed by the synchronized components',
+          }],
+        };
+      }
+    }
+    if (paths.length !== 1) {
+      return {
+        ok: false,
+        diagnostics: [{
+          code: 'ambiguous-witness', severity: 'error', span: null, graph: original.id, target: this.model.target,
+          message: 'Witness has multiple synchronized component replays; use graph traversal to preserve its exact transitions',
+        }],
+      };
+    }
+    this.history = paths[0].history;
+    this.cursor = this.history.length;
+    return { ok: true, value: this.snapshot() };
   }
 
   restoreHistory(history: readonly AnimationStep[], cursor: number): boolean {

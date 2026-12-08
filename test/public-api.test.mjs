@@ -335,6 +335,38 @@ test('component animation synchronizes shared actions without exhaustive composi
   assert.equal(unsupported.diagnostics[0].code, 'unsupported-schema');
 });
 
+test('animation witness loading is validated, unique, and atomic', () => {
+  const compiled = LTSA.compile('P = (go -> STOP).');
+  const verdict = LTSA.checkSafety(compiled.lts);
+  assert.equal(verdict.kind, 'violation');
+  const created = LTSA.createAnimationSession(compiled.model);
+  const session = created.value;
+  const loaded = session.loadWitness(verdict.witness);
+  assert.equal(loaded.ok, true, JSON.stringify(loaded));
+  assert.deepEqual(session.snapshot().history.map(step => step.action), ['go']);
+  const before = session.snapshot();
+  const rejected = session.loadWitness({
+    ...verdict.witness, prefix: [{ ...verdict.witness.prefix[0], to: 999 }],
+  });
+  assert.equal(rejected.ok, false);
+  assert.deepEqual(session.snapshot(), before);
+
+  const components = LTSA.compile('P = (go -> STOP).', undefined, { componentOnly: true });
+  const componentSession = LTSA.createAnimationSession(components.model).value;
+  const unavailable = componentSession.loadWitness(verdict.witness);
+  assert.equal(unavailable.ok, false);
+  assert.equal(unavailable.diagnostics[0].code, 'graph-unavailable');
+
+  const ambiguous = LTSA.compile('P = (a -> Q | a -> R), Q = (b -> Q), R = (b -> STOP).');
+  const deadlock = LTSA.checkSafety(ambiguous.lts);
+  const ambiguousSession = LTSA.createAnimationSession(ambiguous.model).value;
+  const initial = ambiguousSession.snapshot();
+  const rejectedAmbiguity = ambiguousSession.loadWitness(deadlock.witness);
+  assert.equal(rejectedAmbiguity.ok, false);
+  assert.equal(rejectedAmbiguity.diagnostics[0].code, 'ambiguous-witness');
+  assert.deepEqual(ambiguousSession.snapshot(), initial);
+});
+
 test('compiled graphs have deterministic versioned identities independent of display names', () => {
   const first = LTSA.compile('P = (go -> P).');
   const second = LTSA.compile('Q = (go -> Q).');
