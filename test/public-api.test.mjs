@@ -41,6 +41,72 @@ test('component-only compilation returns a reusable source-bound model without a
   assert.equal(result.model.warnings, result.warnings);
 });
 
+test('traversal sessions expose identity-specific alternatives and branch without mutating graphs', () => {
+  const compiled = LTSA.compile('P = (a -> A | a -> B | b -> P), A = (end -> END), B = (back -> P).');
+  assert.equal(compiled.ok, true, JSON.stringify(compiled));
+  const before = JSON.stringify(compiled.lts);
+  const created = LTSA.createTraversalSession(compiled.lts);
+  assert.equal(created.ok, true, JSON.stringify(created));
+  const session = created.value;
+  assert.equal(session.snapshot().currentState, compiled.lts.initial);
+  assert.deepEqual(session.eligibleTransitions().map(edge => edge.action), ['a', 'a', 'b']);
+
+  const toA = session.eligibleTransitions().find(edge => edge.action === 'a'
+    && compiled.lts.transitions.some(next => next.from === edge.to && next.action === 'end'));
+  const toB = session.eligibleTransitions().find(edge => edge.action === 'a' && edge !== toA);
+  assert.ok(toA && toB);
+  assert.equal(session.step(toA.id).ok, true);
+  assert.equal(session.back().ok, true);
+  assert.equal(session.snapshot().currentState, compiled.lts.initial);
+  assert.equal(session.forward().ok, true);
+  assert.equal(session.back().ok, true);
+  const branched = session.step(toB.id);
+  assert.equal(branched.ok, true, JSON.stringify(branched));
+  assert.deepEqual(session.snapshot().history, [toB.id]);
+  assert.equal(session.forward().ok, false);
+  assert.equal(session.forward().diagnostics[0].code, 'invalid-session-step');
+  assert.equal(session.reset().currentState, compiled.lts.initial);
+  assert.deepEqual(session.snapshot().history, []);
+  assert.equal(JSON.stringify(compiled.lts), before);
+});
+
+test('traversal snapshots restore validated history without sharing live cursors', () => {
+  const compiled = LTSA.compile('P = (a -> Q | b -> P), Q = (c -> P).');
+  assert.equal(compiled.ok, true, JSON.stringify(compiled));
+  const first = LTSA.createTraversalSession(compiled.lts);
+  assert.equal(first.ok, true);
+  const session = first.value;
+  const a = session.eligibleTransitions().find(edge => edge.action === 'a');
+  session.step(a.id);
+  session.step(session.eligibleTransitions()[0].id);
+  session.back();
+  const snapshot = JSON.parse(JSON.stringify(session.snapshot()));
+  assert.equal(snapshot.currentState, a.to);
+  assert.equal(snapshot.cursor, 1);
+  assert.equal(snapshot.history.length, 2);
+
+  const restoredResult = LTSA.createTraversalSession(compiled.lts, snapshot);
+  assert.equal(restoredResult.ok, true, JSON.stringify(restoredResult));
+  const restored = restoredResult.value;
+  assert.deepEqual(restored.snapshot(), snapshot);
+  assert.deepEqual(restored.eligibleTransitions(), session.eligibleTransitions());
+  assert.equal(session.forward().ok, true);
+  assert.equal(restored.snapshot().cursor, 1, 'restoring must not share a cursor');
+
+  for (const candidate of [
+    { ...snapshot, currentState: 999 },
+    { ...snapshot, overlay: { ...snapshot.overlay, lastTransition: 999 } },
+    { ...snapshot, graph: 'wrong-graph' },
+  ]) {
+    const invalid = LTSA.createTraversalSession(compiled.lts, candidate);
+    assert.equal(invalid.ok, false);
+    assert.equal(invalid.diagnostics[0].code, 'invalid-snapshot');
+  }
+  const unsupported = LTSA.createTraversalSession(compiled.lts, { ...snapshot, version: 2 });
+  assert.equal(unsupported.ok, false);
+  assert.equal(unsupported.diagnostics[0].code, 'unsupported-schema');
+});
+
 test('compiled graphs have deterministic versioned identities independent of display names', () => {
   const first = LTSA.compile('P = (go -> P).');
   const second = LTSA.compile('Q = (go -> Q).');

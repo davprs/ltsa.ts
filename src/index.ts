@@ -20,6 +20,8 @@ export type { CycleWitness, ProgressProperty, ProgressViolation, SafetyResult } 
 export { checkAssertion } from './ltl.js';
 export type { Assertion, AssertionOptions, AssertionResult } from './ltl.js';
 export type { AssertionMetadata, CompiledModel, CompositionOutcome } from './model.js';
+export { createTraversalSession, TRAVERSAL_SCHEMA, TRAVERSAL_VERSION } from './traversal.js';
+export type { TraversalOverlay, TraversalSession, TraversalSnapshot } from './traversal.js';
 
 function transformationFailure(operation: string, graph: Lts, error: GraphLimitError): OperationResult<never> {
   return {
