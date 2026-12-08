@@ -207,3 +207,35 @@ A deterministic content-derived identifier for the behaviorally relevant graph p
 ## Cooperative cancellation
 
 Host-neutral cancellation through a `shouldCancel()` callback polled at safe engine checkpoints. Cancellation cannot produce a partial graph or witness. Timers, `AbortSignal`, and Worker termination remain adapter concerns rather than core dependencies.
+
+## Language service
+
+The environment-neutral FSP parsing, validation, symbol, completion, hover, navigation, and document-update implementation shared by language-server adapters. It is distinct from the LSP transport and from exhaustive graph generation or verification. See [ADR 0005](docs/adr/0005-first-release-fsp-language-server-capabilities.md).
+
+## Lightweight editing analysis
+
+The language-service tier used for diagnostics and interactive editor requests. It analyzes the whole current document without exhaustive composition, graph transformation, model checking, or automatic animation. Tooling failure in this tier is not a verification verdict.
+
+## Safe error recovery
+
+Parser recovery at a declaration or statement boundary where further diagnostics remain trustworthy. It permits multiple independent errors without fabricated cascades; an unrecoverable incomplete construct may instead produce one precise fatal diagnostic.
+
+## Full-document synchronization
+
+The first-release LSP update mode in which every `didChange` sends the complete current document and a monotonically increasing version. It avoids incremental range-update ambiguity and does not imply that every request performs exhaustive analysis.
+
+## Document version and server generation
+
+The two identities used to reject obsolete language results. A document version identifies one state of an open URI; a server generation identifies one initialized Worker/connection lifecycle. Results from either an older version or an older generation are stale.
+
+## Stale language result
+
+A diagnostic or position-based response computed from text or a server lifecycle that is no longer current. It must be cancelled or ignored and can never clear, overwrite, or insert into newer editor state. Cancellation alone is not a substitute for this check.
+
+## Diagnostic debounce
+
+A short delay after the latest edit before publishing language diagnostics, initially 150 ms. Debouncing coalesces continuous typing and prevents an unbounded queue of obsolete analyses; it does not delay explicit compilation or verification commands.
+
+## Language-server conformance fixture
+
+The shared versioned FSP/LSP scenarios used by environment-neutral handler tests, editor-candidate comparison, and Chrome acceptance. It covers feature behavior, Unicode and line endings, rapid updates, stale responses, lifecycle recovery, independent documents, offline/static deployment, and proof that editing does not trigger exhaustive analysis.
