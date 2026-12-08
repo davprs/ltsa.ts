@@ -4,10 +4,14 @@ import type { Diagnostic } from './diagnostics.js';
 import { TAU } from './graph.js';
 import { validateGraphDocument } from './graph-document.js';
 import type { Lts, Transition } from './graph-document.js';
+import { findAssertionCounterexample } from './ltl.js';
 import { compiledModelBinding } from './model.js';
 import type { CompiledModel } from './model.js';
 import { WITNESS_SCHEMA, WITNESS_VERSION } from './witness.js';
-import type { ActionAvoidanceWitness, InternalActionCycleWitness, ProgressWitness, SafetyWitness } from './witness.js';
+import type {
+  ActionAvoidanceWitness, AssertionFormula, AssertionProposition, AssertionWitness,
+  InternalActionCycleWitness, ProgressWitness, SafetyWitness,
+} from './witness.js';
 
 export interface CheckOptions {
   /** Maximum number of graph transitions inspected. */
@@ -151,6 +155,101 @@ export function checkProgress(model: CompiledModel, options: ProgressCheckOption
     kind: obligations.some(obligation => obligation.kind === 'violation') ? 'violation' : 'satisfied',
     graph: graph.id, statistics, obligations,
   };
+}
+
+export interface AssertionCheckOptions {
+  readonly graph?: Lts;
+  readonly fairChoice?: boolean;
+}
+
+interface AssertionResultBase extends CheckResultBase {
+  readonly assertion: string;
+  readonly assumptions: { readonly fairChoice: boolean };
+  readonly formula: AssertionFormula | null;
+  readonly propositions: readonly AssertionProposition[];
+}
+
+export type AssertionResult = AssertionResultBase & (
+  | { readonly kind: 'satisfied' }
+  | { readonly kind: 'violation'; readonly witness: AssertionWitness }
+  | { readonly kind: 'inconclusive'; readonly diagnostics: readonly Diagnostic[] }
+);
+
+export function checkAssertion(model: CompiledModel, assertionName: string, options: AssertionCheckOptions = {}): AssertionResult {
+  const fairChoice = options.fairChoice ?? true;
+  const empty = {
+    assertion: assertionName, assumptions: { fairChoice }, formula: null, propositions: [],
+    statistics: { visitedStates: 0, searchSteps: 0 },
+  } as const;
+  const fail = (graph: string | null, code: string, message: string): AssertionResult => ({
+    kind: 'inconclusive', ...empty, graph,
+    diagnostics: [{ code, severity: 'error', message, span: null, ...(graph ? { graph } : {}), operation: 'checkAssertion' }],
+  });
+  const binding = compiledModelBinding(model);
+  if (!binding) return fail(null, 'invalid-model', 'Assertion checking requires a CompiledModel returned by compile');
+  const assertion = binding.assertions[assertionName];
+  if (!assertion) return fail(binding.original?.id ?? null, 'unknown-assertion', `Unknown assertion '${assertionName}'`);
+  const propositions: AssertionProposition[] = assertion.propositions.map(proposition => ({
+    name: proposition.name, kind: proposition.kind, initially: proposition.initially,
+    starts: [...proposition.starts].sort(), ends: [...proposition.ends].sort(),
+  }));
+  const formula: AssertionFormula = {
+    root: assertion.negatedFormula,
+    nodes: assertion.nodes.map(node => ({ ...node })),
+  };
+  const base = { assertion: assertionName, assumptions: { fairChoice }, formula, propositions };
+  if (typeof fairChoice !== 'boolean') {
+    return {
+      kind: 'inconclusive', ...base, graph: binding.original?.id ?? null,
+      statistics: { visitedStates: 0, searchSteps: 0 },
+      diagnostics: [{
+        code: 'invalid-options', severity: 'error', message: 'Assertion fairChoice must be a boolean',
+        span: null, operation: 'checkAssertion',
+      }],
+    };
+  }
+  if (!options.graph && !binding.original) {
+    return {
+      kind: 'inconclusive', ...base, graph: null, statistics: { visitedStates: 0, searchSteps: 0 },
+      diagnostics: [{
+        code: 'graph-unavailable', severity: 'error',
+        message: `The original graph for '${model.target}' is unavailable; supply a graph explicitly`,
+        span: null, target: model.target, operation: 'checkAssertion',
+      }],
+    };
+  }
+  const valid = validateGraphDocument(options.graph ?? binding.original);
+  if (!valid.ok) {
+    return {
+      kind: 'inconclusive', ...base, graph: null, statistics: { visitedStates: 0, searchSteps: 0 },
+      diagnostics: valid.diagnostics,
+    };
+  }
+  const graph = valid.value;
+  const result = findAssertionCounterexample(graph, assertion, { fairChoice });
+  if (result.kind === 'inconclusive') {
+    return {
+      kind: 'inconclusive', ...base, graph: graph.id, statistics: result.statistics,
+      diagnostics: [{
+        code: 'state-limit', severity: 'error', message: `Assertion '${assertionName}' exceeded the tableau state budget`,
+        span: null, graph: graph.id, operation: 'checkAssertion',
+      }],
+    };
+  }
+  if (result.kind === 'satisfied') return { kind: 'satisfied', ...base, graph: graph.id, statistics: result.statistics };
+  const { prefix, cycle } = projectWalk(graph, result);
+  const names = (valuation: bigint) => propositions.flatMap((proposition, index) =>
+    valuation & (1n << BigInt(index)) ? [proposition.name] : []);
+  const terminalState = prefix.at(-1)?.to ?? graph.initial;
+  const terminal = result.stuttering ? {
+    state: terminalState, kind: graph.states.find(state => state.id === terminalState)!.kind, stuttering: true as const,
+  } : undefined;
+  const witness: AssertionWitness = {
+    schema: WITNESS_SCHEMA, version: WITNESS_VERSION, kind: 'assertion', graph: graph.id,
+    assertion: assertionName, assumptions: { fairChoice }, formula, propositions,
+    prefix, cycle, valuations: result.valuations.map(names), ...(terminal ? { terminal } : {}),
+  };
+  return { kind: 'violation', ...base, graph: graph.id, statistics: result.statistics, witness };
 }
 
 interface DerivedResultBase extends CheckResultBase {

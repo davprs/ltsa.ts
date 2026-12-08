@@ -214,13 +214,13 @@ test('fluent LTL checks report a lasso when a request is never granted', () => {
     assert REQUESTED = <> request
   `);
   assert.equal(result.ok, true, JSON.stringify(result));
-  const failure = checkAssertion(result.lts, result.assertions.CLEARS);
+  const failure = checkAssertion(result.model, 'CLEARS');
   assert.equal(failure.kind, 'violation');
-  assert.equal(failure.prefix[0].action, 'request');
-  assert.equal(failure.prefix.at(-1).to, failure.cycle[0].from);
-  assert.ok(failure.cycle.length && failure.cycle.every(edge => edge.action === 'wait'));
-  assert.equal(failure.cycle.at(-1).to, failure.cycle[0].from);
-  assert.deepEqual(checkAssertion(result.lts, result.assertions.REQUESTED), { kind: 'satisfied' });
+  assert.equal(failure.witness.prefix[0].action, 'request');
+  assert.equal(failure.witness.prefix.at(-1).to, failure.witness.cycle[0].from);
+  assert.ok(failure.witness.cycle.length && failure.witness.cycle.every(edge => edge.action === 'wait'));
+  assert.equal(failure.witness.cycle.at(-1).to, failure.witness.cycle[0].from);
+  assert.equal(checkAssertion(result.model, 'REQUESTED').kind, 'satisfied');
 });
 
 test('FLTL fair choice excludes an infinite run that forever ignores an enabled edge', () => {
@@ -229,10 +229,11 @@ test('FLTL fair choice excludes an infinite run that forever ignores an enabled 
     assert GRANTED = <> grant
   `);
   assert.equal(result.ok, true, JSON.stringify(result));
-  assert.deepEqual(checkAssertion(result.lts, result.assertions.GRANTED), { kind: 'satisfied' });
-  const unfair = checkAssertion(result.lts, result.assertions.GRANTED, { fairChoice: false });
+  assert.equal(checkAssertion(result.model, 'GRANTED').kind, 'satisfied');
+  const unfair = checkAssertion(result.model, 'GRANTED', { fairChoice: false });
   assert.equal(unfair.kind, 'violation');
-  assert.ok(unfair.cycle.length && unfair.cycle.every(edge => edge.action === 'retry'));
+  assert.ok(unfair.witness.cycle.length && unfair.witness.cycle.every(edge => edge.action === 'retry'));
+  assert.deepEqual(unfair.witness.assumptions, { fairChoice: false });
 });
 
 test('a parallel process cannot terminate on behalf of an independently deadlocked peer', () => {

@@ -1,7 +1,7 @@
 import type { OperationResult } from './diagnostics.js';
 import { validateGraphDocument } from './graph-document.js';
 import { TAU } from './graph.js';
-import type { State } from './graph.js';
+import type { State, StateKind } from './graph.js';
 import type { Lts, Transition } from './graph-document.js';
 
 export const WITNESS_SCHEMA = 'ltsa.witness' as const;
@@ -20,6 +20,37 @@ export interface WitnessCertificate {
   readonly assumptions: WitnessAssumptions;
   readonly prefix: readonly Transition[];
   readonly cycle: readonly Transition[];
+}
+
+export type AssertionFormulaNode =
+  | { readonly kind: 'true' | 'false' }
+  | { readonly kind: 'atom'; readonly proposition: number; readonly positive: boolean }
+  | { readonly kind: 'next'; readonly body: number }
+  | { readonly kind: 'and' | 'or' | 'until' | 'release'; readonly left: number; readonly right: number };
+
+/** A negated assertion formula in negation normal form; array indices are formula-node identities. */
+export interface AssertionFormula {
+  readonly root: number;
+  readonly nodes: readonly AssertionFormulaNode[];
+}
+
+export interface AssertionProposition {
+  readonly name: string;
+  readonly kind: 'action' | 'fluent';
+  readonly starts: readonly string[];
+  readonly ends: readonly string[];
+  readonly initially: boolean;
+}
+
+export interface AssertionWitness extends WitnessCertificate {
+  readonly kind: 'assertion';
+  readonly assertion: string;
+  readonly assumptions: { readonly fairChoice: boolean };
+  readonly formula: AssertionFormula;
+  readonly propositions: readonly AssertionProposition[];
+  /** Active proposition names at each lasso position; terminal stuttering includes its final position. */
+  readonly valuations: readonly (readonly string[])[];
+  readonly terminal?: { readonly state: number; readonly kind: StateKind; readonly stuttering: true };
 }
 
 export interface SafetyWitness extends WitnessCertificate {
@@ -133,7 +164,7 @@ export function validateWitness(document: unknown, witness: unknown): OperationR
     };
   }
   if (witness.graph !== graph.id) return invalid(graph, 'Witness belongs to a different graph');
-  if (!['safety', 'progress', 'internal-action-cycle', 'action-avoidance'].includes(String(witness.kind))) {
+  if (!['safety', 'progress', 'assertion', 'internal-action-cycle', 'action-avoidance'].includes(String(witness.kind))) {
     return invalid(graph, `Unsupported witness kind '${String(witness.kind)}'`);
   }
   if (!Array.isArray(witness.prefix) || !Array.isArray(witness.cycle)) {
@@ -176,6 +207,10 @@ export function validateWitness(document: unknown, witness: unknown): OperationR
       return invalid(graph, 'Safety witness prefix is not a shortest failure trace');
     }
     return { ok: true, value: witness as unknown as SafetyWitness };
+  }
+
+  if (witness.kind === 'assertion') {
+    return validateAssertionWitness(graph, witness, prefix.edges, cycle.edges);
   }
 
   if (witness.kind === 'internal-action-cycle' || witness.kind === 'action-avoidance') {
@@ -256,6 +291,178 @@ export function validateWitness(document: unknown, witness: unknown): OperationR
     return invalid(graph, 'Progress witness prefix is not a shortest path to its terminal SCC');
   }
   return { ok: true, value: witness as unknown as ProgressWitness };
+}
+
+function formulaOrder(formula: AssertionFormula, propositionCount: number): number[] | undefined {
+  const { nodes, root } = formula;
+  if (!Number.isInteger(root) || root < 0 || root >= nodes.length || !nodes.length) return;
+  const reference = (value: unknown) => Number.isInteger(value) && (value as number) >= 0 && (value as number) < nodes.length;
+  const children = (node: AssertionFormulaNode): number[] => {
+    if (node.kind === 'next') return [node.body];
+    if (node.kind === 'and' || node.kind === 'or' || node.kind === 'until' || node.kind === 'release') return [node.left, node.right];
+    return [];
+  };
+  for (const candidate of nodes) {
+    if (!isRecord(candidate) || typeof candidate.kind !== 'string') return;
+    const node = candidate as AssertionFormulaNode;
+    if (node.kind === 'atom') {
+      if (!Number.isInteger(node.proposition) || node.proposition < 0 || node.proposition >= propositionCount
+        || typeof node.positive !== 'boolean') return;
+    } else if (node.kind === 'next') {
+      if (!reference(node.body)) return;
+    } else if (node.kind === 'and' || node.kind === 'or' || node.kind === 'until' || node.kind === 'release') {
+      if (!reference(node.left) || !reference(node.right)) return;
+    } else if (node.kind !== 'true' && node.kind !== 'false') return;
+  }
+  const marks = new Uint8Array(nodes.length);
+  const order: number[] = [];
+  for (let start = 0; start < nodes.length; start++) {
+    if (marks[start]) continue;
+    const stack: { id: number; next: number }[] = [{ id: start, next: 0 }];
+    marks[start] = 1;
+    while (stack.length) {
+      const frame = stack[stack.length - 1];
+      const dependencies = children(nodes[frame.id]);
+      if (frame.next === dependencies.length) {
+        order.push(frame.id);
+        marks[frame.id] = 2;
+        stack.pop();
+        continue;
+      }
+      const dependency = dependencies[frame.next++];
+      if (marks[dependency] === 1) return;
+      if (!marks[dependency]) {
+        marks[dependency] = 1;
+        stack.push({ id: dependency, next: 0 });
+      }
+    }
+  }
+  return order;
+}
+
+/** Evaluate a negation-normal-form LTL formula directly on one ultimately periodic valuation trace. */
+function formulaHolds(formula: AssertionFormula, propositions: readonly AssertionProposition[],
+  valuations: readonly (readonly string[])[], order: readonly number[], loopStart: number): boolean {
+  const length = valuations.length;
+  const nextPosition = (position: number) => position === length - 1 ? loopStart : position + 1;
+  const values = formula.nodes.map(() => new Array<boolean>(length).fill(false));
+  for (const id of order) {
+    const node = formula.nodes[id];
+    if (node.kind === 'true') values[id].fill(true);
+    else if (node.kind === 'false') values[id].fill(false);
+    else if (node.kind === 'atom') {
+      const name = propositions[node.proposition].name;
+      for (let position = 0; position < length; position++) {
+        values[id][position] = valuations[position].includes(name) === node.positive;
+      }
+    } else if (node.kind === 'next') {
+      for (let position = 0; position < length; position++) values[id][position] = values[node.body][nextPosition(position)];
+    } else if (node.kind === 'and' || node.kind === 'or') {
+      for (let position = 0; position < length; position++) {
+        values[id][position] = node.kind === 'and'
+          ? values[node.left][position] && values[node.right][position]
+          : values[node.left][position] || values[node.right][position];
+      }
+    } else if (node.kind === 'until' || node.kind === 'release') {
+      // Until is a least fixed point and release its dual greatest fixed point on the periodic positions.
+      values[id].fill(node.kind === 'release');
+      for (let pass = 0; pass <= length; pass++) {
+        let changed = false;
+        const next = values[id].slice();
+        for (let position = 0; position < length; position++) {
+          next[position] = node.kind === 'until'
+            ? values[node.right][position] || values[node.left][position] && values[id][nextPosition(position)]
+            : values[node.right][position] && (values[node.left][position] || values[id][nextPosition(position)]);
+          if (next[position] !== values[id][position]) changed = true;
+        }
+        values[id] = next;
+        if (!changed) break;
+      }
+    }
+  }
+  return values[formula.root][0];
+}
+
+function validateAssertionWitness(graph: Lts, witness: Record<string, unknown>,
+  prefix: readonly Transition[], cycle: readonly Transition[]): OperationResult<WitnessCertificate> {
+  if (typeof witness.assertion !== 'string' || !witness.assertion
+    || !isRecord(witness.assumptions) || typeof witness.assumptions.fairChoice !== 'boolean'
+    || !isRecord(witness.formula) || !Array.isArray(witness.formula.nodes)
+    || !Array.isArray(witness.propositions) || !Array.isArray(witness.valuations)) {
+    return invalid(graph, 'Assertion identity, formula, propositions, valuations, or assumptions are malformed');
+  }
+  const fairChoice = witness.assumptions.fairChoice;
+  const propositions: AssertionProposition[] = [];
+  const names = new Set<string>();
+  for (const candidate of witness.propositions) {
+    if (!isRecord(candidate) || typeof candidate.name !== 'string' || !candidate.name || names.has(candidate.name)
+      || candidate.kind !== 'action' && candidate.kind !== 'fluent' || typeof candidate.initially !== 'boolean'
+      || !Array.isArray(candidate.starts) || !Array.isArray(candidate.ends)
+      || !candidate.starts.every(action => typeof action === 'string' && action)
+      || !candidate.ends.every(action => typeof action === 'string' && action)) {
+      return invalid(graph, 'Assertion proposition definitions are malformed');
+    }
+    const starts = candidate.starts as string[];
+    const ends = candidate.ends as string[];
+    if (!sameStrings(starts, [...new Set(starts)].sort()) || !sameStrings(ends, [...new Set(ends)].sort())
+      || starts.some(action => ends.includes(action)) || candidate.kind === 'action' && (ends.length || candidate.initially)) {
+      return invalid(graph, 'Assertion proposition actions are overlapping, noncanonical, or inconsistent');
+    }
+    names.add(candidate.name);
+    propositions.push(candidate as unknown as AssertionProposition);
+  }
+  const formula = witness.formula as unknown as AssertionFormula;
+  const order = formulaOrder(formula, propositions.length);
+  if (!order) return invalid(graph, 'Assertion formula nodes or references are malformed');
+
+  const active = (set: ReadonlySet<string>) => propositions.flatMap(proposition => set.has(proposition.name) ? [proposition.name] : []);
+  const advance = (current: ReadonlySet<string>, action: string) => {
+    const next = new Set(current);
+    for (const proposition of propositions) {
+      if (proposition.starts.includes(action)) next.add(proposition.name);
+      else if (proposition.kind === 'action' || proposition.ends.includes(action)) next.delete(proposition.name);
+    }
+    return next;
+  };
+  let current = new Set(propositions.flatMap(proposition => proposition.initially ? [proposition.name] : []));
+  const expected: string[][] = [];
+  let cycleStart: string[] | undefined;
+  for (const [index, edge] of [...prefix, ...cycle].entries()) {
+    if (index === prefix.length) cycleStart = active(current);
+    expected.push(active(current));
+    current = advance(current, edge.action);
+  }
+  if (cycle.length) {
+    if (!sameStrings(active(current), cycleStart!)) return invalid(graph, 'Assertion valuations are not periodic around the cycle');
+  } else expected.push(active(current));
+  if (witness.valuations.length !== expected.length || witness.valuations.some((valuation, index) =>
+    !Array.isArray(valuation) || !sameStrings(valuation, expected[index]))) {
+    return invalid(graph, 'Assertion valuations do not match the projected model transitions');
+  }
+
+  const terminalState = prefix.at(-1)?.to ?? graph.initial;
+  if (cycle.length) {
+    if (witness.terminal !== undefined) return invalid(graph, 'A nonempty assertion cycle cannot have a terminal-stuttering marker');
+    if (fairChoice) {
+      const members = new Set(cycle.flatMap(edge => [edge.from, edge.to]));
+      const covered = new Set(cycle.map(edge => edge.id));
+      if (graph.transitions.some(edge => members.has(edge.from) && !covered.has(edge.id))) {
+        return invalid(graph, 'Fair Choice assertion cycle omits an enabled model transition');
+      }
+    }
+  } else {
+    const state = graph.states.find(candidate => candidate.id === terminalState)!;
+    if (!isRecord(witness.terminal) || witness.terminal.stuttering !== true
+      || witness.terminal.state !== terminalState || witness.terminal.kind !== state.kind
+      || adjacency(graph).get(terminalState)!.length) {
+      return invalid(graph, 'Assertion terminal-stuttering marker does not identify an outgoing-free terminal state');
+    }
+  }
+  if (!formulaHolds(formula, propositions, witness.valuations as string[][], order,
+    cycle.length ? prefix.length : expected.length - 1)) {
+    return invalid(graph, 'Projected assertion lasso does not satisfy the recorded negated formula');
+  }
+  return { ok: true, value: witness as unknown as AssertionWitness };
 }
 
 interface DiagnosticFailure {

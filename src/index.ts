@@ -15,17 +15,16 @@ export { TAU } from './graph.js';
 export type { State, StateKind } from './graph.js';
 export { GRAPH_SCHEMA, GRAPH_VERSION, validateGraphDocument } from './graph-document.js';
 export type { GraphProvenance, Lts, Transition } from './graph-document.js';
-export { checkProgress, checkSafety, inspectActionAvoidance, inspectInternalActionCycle } from './verification.js';
+export { checkAssertion, checkProgress, checkSafety, inspectActionAvoidance, inspectInternalActionCycle } from './verification.js';
 export type {
-  ActionAvoidanceResult, CheckOptions, CheckStatistics, InternalActionCycleResult,
+  ActionAvoidanceResult, AssertionCheckOptions, AssertionResult, CheckOptions, CheckStatistics, InternalActionCycleResult,
   ProgressCheckOptions, ProgressObligationResult, ProgressResult, SafetyResult,
 } from './verification.js';
 export { validateWitness, WITNESS_SCHEMA, WITNESS_VERSION } from './witness.js';
 export type {
-  ActionAvoidanceWitness, InternalActionCycleWitness, ProgressWitness, SafetyWitness, WitnessAssumptions, WitnessCertificate,
+  ActionAvoidanceWitness, AssertionFormula, AssertionFormulaNode, AssertionProposition, AssertionWitness,
+  InternalActionCycleWitness, ProgressWitness, SafetyWitness, WitnessAssumptions, WitnessCertificate,
 } from './witness.js';
-export { checkAssertion } from './ltl.js';
-export type { Assertion, AssertionOptions, AssertionResult } from './ltl.js';
 export type { AssertionMetadata, CompiledModel, CompositionOutcome } from './model.js';
 export { createTraversalSession, TRAVERSAL_SCHEMA, TRAVERSAL_VERSION } from './traversal.js';
 export type { TraversalOverlay, TraversalSession, TraversalSnapshot } from './traversal.js';

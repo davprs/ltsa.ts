@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { checkAssertion, checkProgress, checkSafety, compile, minimize } from '../../dist/index.js';
+import { checkAssertion, checkProgress, checkSafety, compile, minimize, validateWitness as validateCertificate } from '../../dist/index.js';
 
 const revision = '67aa3f3c0bb9c287282a81c9fc829ef16abe6918';
 const checksum = 'de593d4a9feeb358033f3be361ab8fc802ddf205b701553bd862da92b6f32c91';
@@ -150,6 +150,11 @@ function validateWitness(graph, prefix, cycle = []) {
   if (cycle.length && state !== cycle[0].from) return 'cycle does not return to its starting state';
 }
 
+function validatePublicCertificate(graph, witness) {
+  const valid = validateCertificate(graph, witness);
+  return valid.ok ? undefined : valid.diagnostics.map(diagnostic => diagnostic.message).join('; ');
+}
+
 function compareCheck(output, result, operation) {
   if (operation === 'safety') {
     const expected = output.includes('Trace to DEADLOCK') ? 'deadlock'
@@ -161,7 +166,7 @@ function compareCheck(output, result, operation) {
     if (actual.kind === 'violation') {
       const length = output.split('\n').filter(line => line.startsWith('\t')).length;
       if (actual.witness.prefix.length !== length) return `shortest trace length: Java ${length}, TS ${actual.witness.prefix.length}`;
-      return validateWitness(result.lts, actual.witness.prefix);
+      return validatePublicCertificate(result.lts, actual.witness) ?? validateWitness(result.lts, actual.witness.prefix);
     }
     return;
   }
@@ -174,19 +179,20 @@ function compareCheck(output, result, operation) {
     const names = [...new Set(obligations.map(obligation => obligation.property))].sort();
     if (JSON.stringify(names) !== JSON.stringify(expected)) return `Java progress violations: ${expected}, TS: ${names}`;
     for (const witness of obligations.flatMap(obligation => obligation.witnesses)) {
-      const invalid = validateWitness(result.lts, witness.prefix, witness.cycle);
+      const invalid = validatePublicCertificate(result.lts, witness) ?? validateWitness(result.lts, witness.prefix, witness.cycle);
       if (invalid) return invalid;
     }
     return;
   }
-  const assertion = result.assertions[operation.slice(operation.indexOf(':') + 1)];
-  if (!assertion) return 'assertion not found in TypeScript result';
+  const name = operation.slice(operation.indexOf(':') + 1);
   const expected = /^(?:No LTL Property violations|No deadlocks\/errors)/im.test(output) ? 'satisfied'
     : /^(?:Violation of LTL property|Trace to property violation)/im.test(output) ? 'violation' : undefined;
-  const actual = checkAssertion(result.lts, assertion, { fairChoice: !operation.startsWith('ltl-unfair:') });
+  const actual = checkAssertion(result.model, name, { fairChoice: !operation.startsWith('ltl-unfair:') });
   if (!expected) return `unexpected Java LTL output: ${output.trim()}`;
   if (actual.kind !== expected) return `Java LTL: ${expected}, TS: ${actual.kind}`;
-  if (actual.kind === 'violation') return validateWitness(result.lts, actual.prefix, actual.cycle);
+  if (actual.kind === 'violation') {
+    return validatePublicCertificate(result.lts, actual.witness) ?? validateWitness(result.lts, actual.witness.prefix, actual.witness.cycle);
+  }
 }
 
 function* batches(items, size) {

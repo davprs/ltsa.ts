@@ -133,6 +133,47 @@ test('Progress witness validation checks terminal SCCs and complete Fair Choice 
   assert.equal(fabricatedLoop.ok, false);
 });
 
+test('assertion certificates validate formulas, valuations, fairness, and terminal stuttering', () => {
+  const compiled = LTSA.compile(`
+    P = (request -> BUSY), BUSY = (wait -> BUSY).
+    fluent Owed = <request, grant>
+    assert CLEARS = [](Owed -> <> !Owed)
+  `);
+  const verdict = LTSA.checkAssertion(compiled.model, 'CLEARS');
+  assert.equal(verdict.kind, 'violation');
+  assert.equal(verdict.assertion, 'CLEARS');
+  assert.deepEqual(verdict.assumptions, { fairChoice: true });
+  const witness = JSON.parse(JSON.stringify(verdict.witness));
+  assert.deepEqual(LTSA.validateWitness(compiled.lts, witness), { ok: true, value: witness });
+  assert.equal(LTSA.validateWitness(compiled.lts, {
+    ...witness, valuations: witness.valuations.map(() => ['not-a-proposition']),
+  }).ok, false);
+  assert.equal(LTSA.validateWitness(compiled.lts, { ...witness, formula: { ...witness.formula, root: 0 } }).ok, false);
+  assert.equal(LTSA.validateWitness(compiled.lts, { ...witness, cycle: witness.cycle.slice(1) }).ok, false);
+
+  const terminal = LTSA.compile('P = (go -> END).\nassert QUIET = []!go');
+  const terminalVerdict = LTSA.checkAssertion(terminal.model, 'QUIET');
+  assert.equal(terminalVerdict.kind, 'violation');
+  assert.deepEqual(terminalVerdict.witness.cycle, []);
+  assert.equal(terminalVerdict.witness.terminal.stuttering, true);
+  assert.equal(LTSA.validateWitness(terminal.lts, terminalVerdict.witness).ok, true);
+  const { terminal: marker, ...withoutMarker } = terminalVerdict.witness;
+  assert.equal(LTSA.validateWitness(terminal.lts, withoutMarker).ok, false);
+
+  const fair = LTSA.compile('P = (retry -> P | grant -> DONE), DONE = (idle -> DONE).\nassert GRANTED = <>grant');
+  assert.equal(LTSA.checkAssertion(fair.model, 'GRANTED').kind, 'satisfied');
+  const unfair = LTSA.checkAssertion(fair.model, 'GRANTED', { fairChoice: false });
+  assert.equal(unfair.kind, 'violation');
+  assert.equal(LTSA.validateWitness(fair.lts, unfair.witness).ok, true);
+  assert.equal(LTSA.validateWitness(fair.lts, {
+    ...unfair.witness, assumptions: { fairChoice: true },
+  }).ok, false);
+
+  const unknown = LTSA.checkAssertion(compiled.model, 'MISSING');
+  assert.equal(unknown.kind, 'inconclusive');
+  assert.equal(unknown.diagnostics[0].code, 'unknown-assertion');
+});
+
 test('derived inspection witnesses record limited claims and validate independently', () => {
   const compiled = LTSA.compile('P = (spin -> P | leave -> END) \\ {spin}.');
   const internal = LTSA.inspectInternalActionCycle(compiled.lts);

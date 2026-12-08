@@ -6,13 +6,14 @@ import type { Lts, Transition } from './graph.js';
 import { FspError } from './syntax.js';
 import type { FormulaExpr, Program } from './syntax.js';
 
-type FormulaNode =
+export type FormulaNode =
   | { readonly kind: 'true' | 'false' }
   | { readonly kind: 'atom'; readonly proposition: number; readonly positive: boolean }
   | { readonly kind: 'next'; readonly body: number }
   | { readonly kind: 'and' | 'or' | 'until' | 'release'; readonly left: number; readonly right: number };
 
-interface Proposition {
+export interface Proposition {
+  readonly name: string;
   readonly kind: 'action' | 'fluent';
   readonly starts: ReadonlySet<string>;
   readonly ends: ReadonlySet<string>;
@@ -26,9 +27,11 @@ export interface Assertion {
   readonly negatedFormula: number;
 }
 
-export type AssertionResult = { readonly kind: 'satisfied' }
-  | ({ readonly kind: 'violation'; readonly stuttering: boolean } & CycleWitness)
-  | { readonly kind: 'inconclusive'; readonly reason: 'state-limit' };
+export type AssertionSearchResult = ({ readonly kind: 'satisfied' }
+  | ({ readonly kind: 'violation'; readonly stuttering: boolean; readonly valuations: readonly bigint[] } & CycleWitness)
+  | { readonly kind: 'inconclusive'; readonly reason: 'state-limit' }) & {
+    readonly statistics: { readonly visitedStates: number; readonly searchSteps: number };
+  };
 
 export interface AssertionOptions {
   /** Under fair choice, transitions enabled infinitely often must occur infinitely often. */
@@ -66,12 +69,12 @@ export function bindAssertions(program: Program, expressions: Expressions): Reco
   const ids = new Map<string, number>();
   const labels = (label: Parameters<Expressions['labels']>[0], env: Environment) =>
     new Set(Array.from(expressions.labels(label, env), item => item.text));
-  const bind = (key: string, make: () => Proposition): number => {
+  const bind = (key: string, make: () => Omit<Proposition, 'name'>): number => {
     const existing = ids.get(key);
     if (existing !== undefined) return existing;
     const id = propositions.length;
     ids.set(key, id);
-    propositions.push(make());
+    propositions.push({ name: key, ...make() });
     return id;
   };
   const fluents = new Map<string, number>();
@@ -209,7 +212,7 @@ interface TableauEdge extends Transition {
 }
 
 /** Check all executions; a terminal state repeats its final valuation indefinitely. */
-export function checkAssertion(lts: Lts, assertion: Assertion, { fairChoice = true }: AssertionOptions = {}): AssertionResult {
+export function findAssertionCounterexample(lts: Lts, assertion: Assertion, { fairChoice = true }: AssertionOptions = {}): AssertionSearchResult {
   const { nodes, propositions, negatedFormula } = assertion;
   const edges = outgoing(lts);
   const masks = new Map<string, { on: bigint; off: bigint }>();
@@ -232,6 +235,11 @@ export function checkAssertion(lts: Lts, assertion: Assertion, { fairChoice = tr
   const tableau: TableauEdge[][] = [[]];
   const states = [{ id: 0, model: lts.initial, valuation: initial, next: [negatedFormula] }];
   const registered = new Map<string, number>();
+  const statistics = () => ({
+    visitedStates: states.length,
+    searchSteps: tableau.reduce((total, edges) => total + edges.length, 0),
+  });
+  const limited = (): AssertionSearchResult => ({ kind: 'inconclusive', reason: 'state-limit', statistics: statistics() });
   function advance(from: number, model: number, valuation: bigint, pending: readonly number[], step?: Transition): boolean {
     const key = `${valuation}:${pending.join(',')}`;
     let expansions = conditions.get(key);
@@ -253,13 +261,13 @@ export function checkAssertion(lts: Lts, assertion: Assertion, { fairChoice = tr
     }
     return true;
   }
-  if (!advance(0, lts.initial, initial, [negatedFormula])) return { kind: 'inconclusive', reason: 'state-limit' };
+  if (!advance(0, lts.initial, initial, [negatedFormula])) return limited();
   for (const { id, model, valuation, next } of states) {
     if (id === 0) continue;
-    if (!edges[model].length && !advance(id, model, valuation, next)) return { kind: 'inconclusive', reason: 'state-limit' };
+    if (!edges[model].length && !advance(id, model, valuation, next)) return limited();
     for (const step of edges[model]) {
       const { on, off } = mask(step.action);
-      if (!advance(id, step.to, valuation & ~off | on, next, step)) return { kind: 'inconclusive', reason: 'state-limit' };
+      if (!advance(id, step.to, valuation & ~off | on, next, step)) return limited();
     }
   }
   for (const group of components(tableau)) {
@@ -293,8 +301,16 @@ export function checkAssertion(lts: Lts, assertion: Assertion, { fairChoice = tr
     cycle.push(...search(current, within, state => state === anchor)!.trace);
     const prefix = search(0, tableau, state => state === anchor)!.trace;
     const project = (steps: readonly TableauEdge[]) => steps.flatMap(step => step.step ?? []);
+    const valuationsAtSteps = (steps: readonly TableauEdge[]) => steps.flatMap(step =>
+      step.step ? [states[step.from].valuation] : []);
     const loop = project(cycle);
-    return { kind: 'violation', prefix: project(prefix), cycle: loop, stuttering: loop.length === 0 };
+    const valuations = loop.length
+      ? [...valuationsAtSteps(prefix), ...valuationsAtSteps(cycle)]
+      : [...valuationsAtSteps(prefix), states[cycle[0].from].valuation];
+    return {
+      kind: 'violation', prefix: project(prefix), cycle: loop, stuttering: loop.length === 0,
+      valuations, statistics: statistics(),
+    };
   }
-  return { kind: 'satisfied' };
+  return { kind: 'satisfied', statistics: statistics() };
 }
