@@ -3,29 +3,13 @@ import type { Lts, State, Transition } from './graph.js';
 
 export class GraphLimitError extends RangeError {}
 
-/** Partition by mutually matching successors after closing over internal actions. */
+/** Partition by mutually matching weak successors after closing over internal actions. */
 export function minimize(input: Lts): Lts {
-  return minimizeComposition(reachable(input));
+  return quotient(reachable(input));
 }
 
 export function minimizeProcess(input: Lts): Lts {
   return quotient(input);
-}
-
-function minimizeComposition(input: Lts): Lts {
-  let graph = input;
-  while (graph.transitions.some(edge => edge.action === TAU)) {
-    const transitions = graph.transitions.filter(edge => edge.action !== TAU || edge.from !== edge.to);
-    const edges = outgoing({ ...graph, transitions });
-    const bypass = edges.map((steps, state) => state !== graph.initial && graph.states[state].kind === 'normal'
-      && steps.some(step => step.action === TAU) && steps.every(step => step.action === TAU || step.action.startsWith('@')));
-    const next = reachable({ ...graph, transitions: transitions.flatMap(edge => bypass[edge.to] && !bypass[edge.from]
-      ? edges[edge.to].filter(step => step.action === TAU).map(step => ({ ...edge, to: step.to })) : [edge]) });
-    const reduced = next.states.length < graph.states.length;
-    graph = next;
-    if (!reduced) break;
-  }
-  return quotient(graph);
 }
 
 function closures(graph: Lts, edges: readonly Transition[][]): number[][] {
@@ -60,7 +44,7 @@ function quotient(graph: Lts): Lts {
     }
     return steps;
   }) : edges;
-  let classes: number[] = graph.states.map(({ kind }) => kind === 'error' ? 2 : !hasTau && kind === 'end' ? 1 : 0);
+  let classes: number[] = graph.states.map(({ kind }) => kind === 'error' ? 2 : kind === 'end' ? 1 : 0);
   let count = new Set(classes).size;
   while (true) {
     const groups = new Map<string, number>();

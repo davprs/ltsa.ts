@@ -36,6 +36,52 @@ test('observation minimization merges equivalent states and retains the original
   assert.equal(lts.states.length, 3);
 });
 
+test('minimization preserves internal nondeterministic branching without a lossy tau prepass', () => {
+  const source = `
+    P = (a -> A | b -> P),
+    A = (a -> B),
+    B = (back -> P | again -> A) \\ {back, again}.
+  `;
+  const original = compile(source);
+  const flaggedProcess = compile(`minimal ${source}`);
+  const flaggedComposition = compile(`${source}\nminimal ||SYSTEM = (P).`);
+  assert.equal(original.ok, true, JSON.stringify(original));
+  assert.equal(flaggedProcess.ok, true, JSON.stringify(flaggedProcess));
+  assert.equal(flaggedComposition.ok, true, JSON.stringify(flaggedComposition));
+  const minimized = minimize(original.lts);
+  assert.equal(minimized.ok, true, JSON.stringify(minimized));
+
+  for (const graph of [minimized.value, flaggedProcess.lts, flaggedComposition.lts]) {
+    assert.equal(graph.states.length, 3);
+    assert.ok(graph.states.every(state => state.kind === 'normal'));
+    assert.deepEqual(new Set(graph.transitions.map(({ from, action, to }) => `${from}:${action}:${to}`)), new Set([
+      '0:a:1',
+      '0:b:0',
+      '1:a:2',
+      '2:tau:0',
+      '2:tau:1',
+    ]));
+  }
+});
+
+test('minimization preserves successful termination as an exact state-kind observation', () => {
+  const source = 'P = (hide -> END) \\ {hide}.';
+  const original = compile(source);
+  const flagged = compile(`minimal ${source}`);
+  assert.equal(original.ok, true, JSON.stringify(original));
+  assert.equal(flagged.ok, true, JSON.stringify(flagged));
+  const minimized = minimize(original.lts);
+  assert.equal(minimized.ok, true, JSON.stringify(minimized));
+
+  for (const graph of [minimized.value, flagged.lts]) {
+    assert.equal(graph.states.length, 2);
+    assert.equal(graph.states[graph.initial].kind, 'normal');
+    assert.deepEqual(graph.transitions.map(({ from, action, to }) => ({ from, action, to })), [
+      { from: graph.initial, action: 'tau', to: graph.states.find(state => state.kind === 'end').id },
+    ]);
+  }
+});
+
 test('a bounded indexed process enables only the guarded actions at each state', () => {
   const result = compile(`
     const LIMIT = 2

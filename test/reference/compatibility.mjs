@@ -260,9 +260,14 @@ function main() {
           continue;
         }
         const result = compile(source, target);
-        const problem = !result.ok ? result.diagnostics.map(({ message, offset }) => `${message} (${offset})`).join('; ')
-          : 'check' in expected ? compareCheck(expected.check, result, operation)
-            : compare(expected, operation === 'minimize' ? minimize(result.lts) : result.lts);
+        const describe = diagnostics => diagnostics.map(({ message, span }) => `${message} (${span?.offset ?? 'operation'})`).join('; ');
+        let problem;
+        if (!result.ok) problem = describe(result.diagnostics);
+        else if ('check' in expected) problem = compareCheck(expected.check, result, operation);
+        else if (operation === 'minimize') {
+          const minimized = minimize(result.lts);
+          problem = minimized.ok ? compare(expected, minimized.value) : describe(minimized.diagnostics);
+        } else problem = compare(expected, result.lts);
         if (problem) {
           console.error(`FAIL ${label} — ${problem}`);
           failed++;
