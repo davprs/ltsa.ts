@@ -239,3 +239,35 @@ A short delay after the latest edit before publishing language diagnostics, init
 ## Language-server conformance fixture
 
 The shared versioned FSP/LSP scenarios used by environment-neutral handler tests, editor-candidate comparison, and Chrome acceptance. It covers feature behavior, Unicode and line endings, rapid updates, stale responses, lifecycle recovery, independent documents, offline/static deployment, and proof that editing does not trigger exhaustive analysis.
+
+## Static Pages build
+
+The normal static deployment of the homepage, introduction, and workbench beneath the GitHub Pages project base path. It uses relative assets and hash navigation without server rewrites or hosted analysis. See [ADR 0006](docs/adr/0006-browser-runtime-and-frontend-stack.md).
+
+## Standalone offline HTML
+
+The self-contained `file://` distribution of the same application, with code, styles, fonts, and classic Worker bundles embedded locally. Blob-backed Workers replace external Worker files, and no service worker or network access is required.
+
+## Runtime controller
+
+The explicit owner of a browser Worker, its request queue, generation, cancellation, model/session handles, and recovery. Svelte stores hold serializable UI/document state; runtime controllers do not expose live Worker objects as reactive framework state.
+
+## Language Worker and analysis Worker
+
+The two dedicated execution contexts separated by responsibility. The **language Worker** hosts standard LSP and lightweight document analysis; the **analysis Worker** owns CompiledModels and performs composition, transformations, checks, exports, traversal, and synchronized animation. Forced cancellation may restart only the analysis Worker, preserving the language session.
+
+## Analysis protocol
+
+The versioned JSON-compatible request/response contract between the workbench and analysis Worker. It is distinct from LSP and carries request, generation, document, target, operation, and result/diagnostic identities. It never transports internal CompiledModel or live-session objects.
+
+## Runtime generation and handle
+
+A generation identifies one analysis-Worker lifecycle. A generation-scoped `modelId` or `sessionId` is an opaque reference to a runtime object retained inside that Worker. Restart invalidates all old handles, requiring source recompilation and explicit snapshot restoration.
+
+## Renderer adapter
+
+The translation layer from a renderer-neutral graph document and traversal overlay to Cytoscape/Dagre elements and styling. Coordinates and viewport state remain local to this adapter and never affect graph identity or verification semantics.
+
+## Source-centered persistence
+
+The browser-storage policy in which named source documents, targets, and settings are the durable truth. Generated graphs, internal models, caches, and live Worker state are reconstructed rather than becoming required persistence formats; import/export remains available when storage fails.
