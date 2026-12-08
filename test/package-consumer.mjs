@@ -286,7 +286,7 @@ try {
   const manifest = JSON.parse(await readFile(path.join(consumer, 'node_modules/ltsa.ts/package.json'), 'utf8'));
   assert.equal(manifest.type, 'module');
   assert.deepEqual(manifest.dependencies, undefined);
-  console.log(`Packed Node, TypeScript, and offline Chrome Worker consumers passed with ${packed[0].filename}.`);
+  console.log(`Packed Node ${process.version}, TypeScript, and offline Chrome Worker consumers passed with ${packed[0].filename}.`);
 } finally {
   await browser?.close();
   await rm(temporary, { recursive: true, force: true });
