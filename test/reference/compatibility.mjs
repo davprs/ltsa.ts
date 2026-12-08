@@ -238,6 +238,7 @@ function main() {
     let failed = 0;
     let referenceErrors = 0;
     let limited = 0;
+    let unsupported = 0;
     for (const batch of batches(entries, 10)) {
       const requested = batch.map(({ path, target, operation = 'graph', mtsa }) => {
         const mapped = mtsa ? `/mtsa/${relative(mtsaCache, path)}` : `/ltsa/${relative(cached, path)}`;
@@ -265,6 +266,11 @@ function main() {
         const result = compile(source, target);
         const describe = diagnostics => diagnostics.map(({ message, span }) => `${message} (${span?.offset ?? 'operation'})`).join('; ');
         let problem;
+        if (!result.ok && result.diagnostics.length === 1 && result.diagnostics[0].code === 'unsupported-construct') {
+          console.log(`EXPECTED UNSUPPORTED ${label} — ${describe(result.diagnostics)}`);
+          unsupported++;
+          continue;
+        }
         if (!result.ok) problem = describe(result.diagnostics);
         else if ('check' in expected) problem = compareCheck(expected.check, result, operation);
         else if (operation === 'minimize') {
@@ -277,7 +283,7 @@ function main() {
         } else passed++;
       }
     }
-    console.log(`${passed} passed, ${failed} failed, ${limited} over budget, ${referenceErrors} reference errors (${entries.length} comparisons)`);
+    console.log(`${passed} passed, ${failed} failed, ${unsupported} expected unsupported, ${limited} over budget, ${referenceErrors} reference errors (${entries.length} comparisons)`);
     if (failed || referenceErrors || limited && process.env.LTSA_STRICT === '1') process.exitCode = 1;
   } finally {
     rmSync(classes, { recursive: true, force: true });

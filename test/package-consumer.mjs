@@ -37,6 +37,7 @@ try {
     import { compile, exportAUT, exportDOT } from 'ltsa.ts';
     const result = compile('P = (go -> END).');
     if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+    if (!result.lts) throw new Error('Expected exhaustive composition to produce an LTS');
     const aut = exportAUT(result.lts);
     const dot = exportDOT(result.lts);
     if (!aut.ok || !aut.value.startsWith('des(')) throw new Error('AUT export failed');

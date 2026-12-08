@@ -168,6 +168,7 @@ export function parse(source: string): Program {
 
 class Parser {
   private cursor = 0;
+  private readonly deferred: { construct: string; token: Token }[] = [];
   private readonly model: Program = {
     constants: new Map(), ranges: new Map(), sets: new Map(), definitions: new Map(), progress: new Map(),
     fluents: new Map(), assertions: new Map(),
@@ -247,7 +248,26 @@ class Parser {
           this.name();
           this.expect('=');
           this.label();
-          throw new UnsupportedConstructError('menu', declaration);
+          this.deferred.push({ construct: 'menu', token: declaration });
+          break;
+        case 'animation':
+          this.cursor++;
+          this.animation();
+          this.deferred.push({ construct: 'animation', token: declaration });
+          break;
+        case 'constraint':
+          this.cursor++;
+          this.constraint();
+          this.deferred.push({ construct: 'constraint', token: declaration });
+          break;
+        case 'import':
+          this.cursor++;
+          this.name();
+          this.expect('=');
+          if (this.current.kind !== 'string') throw new FspError('Expected a quoted AUT filename', this.current);
+          this.cursor++;
+          this.deferred.push({ construct: 'import', token: declaration });
+          break;
         case 'fluent': {
           this.cursor++;
           const name = this.name();
@@ -272,7 +292,97 @@ class Parser {
         }
       }
     }
+    const deferred = this.deferred[0];
+    if (deferred) throw new UnsupportedConstructError(deferred.construct, deferred.token);
     return this.model;
+  }
+
+  private animation() {
+    this.name();
+    this.expect('=');
+    if (this.current.kind !== 'string') throw new FspError('Expected a quoted animation filename', this.current);
+    this.cursor++;
+    if (this.take('target')) this.name();
+    if (this.take('compose')) {
+      this.expect('{');
+      this.animationPart();
+      while (this.take('||')) this.animationPart();
+      this.expect('}');
+    }
+    if (this.take('actions')) this.relabels();
+    if (this.take('controls')) this.relabels();
+  }
+
+  private animationPart() {
+    this.name();
+    if (this.take('/')) this.relabels();
+  }
+
+  private constraint() {
+    this.name();
+    if (this.take('(')) {
+      this.list(() => {
+        const name = this.name();
+        this.expect('=');
+        this.expression();
+      });
+      this.expect(')');
+    }
+    this.expect('=');
+    this.constraintUnary();
+    if (this.take('+')) this.labelSet();
+  }
+
+  private constraintUnary() {
+    const token = this.current;
+    if (['!', 'X', '<>', '[]'].includes(token.text)) {
+      this.cursor++;
+      this.constraintUnary();
+      return;
+    }
+    if (token.text === 'forall' || token.text === 'exists') {
+      this.cursor++;
+      if (!this.domains().length) throw new FspError('Expected at least one quantifier range', this.current);
+      this.constraintUnary();
+      return;
+    }
+    if (this.take('(')) {
+      this.constraintOr();
+      this.expect(')');
+      return;
+    }
+    if (this.take('rigid')) {
+      this.expression();
+      return;
+    }
+    if (upper(token)) {
+      this.cursor++;
+      this.domains();
+      if (this.take('(')) {
+        this.list(() => this.expression());
+        this.expect(')');
+      }
+      return;
+    }
+    this.label();
+  }
+
+  private constraintAnd() {
+    this.constraintUnary();
+    while (this.take('&&')) this.constraintUnary();
+  }
+
+  private constraintBinary() {
+    this.constraintAnd();
+    if (['U', 'W', '->', '<->'].includes(this.current.text)) {
+      this.cursor++;
+      this.constraintAnd();
+    }
+  }
+
+  private constraintOr() {
+    this.constraintBinary();
+    while (this.take('||')) this.constraintBinary();
   }
 
   private assertion() {
@@ -354,7 +464,11 @@ class Parser {
   private relabels(): Relabel[] {
     this.expect('{');
     const rules = this.list<Relabel>(() => {
-      if (this.take('forall')) return { kind: 'forall', domains: this.domains(), rules: this.relabels() };
+      if (this.take('forall')) {
+        const domains = this.domains();
+        if (!domains.length) throw new FspError('Expected at least one relabel range', this.current);
+        return { kind: 'forall', domains, rules: this.relabels() };
+      }
       const to = this.label();
       this.expect('/');
       return { kind: 'pair', to, from: this.label() };
@@ -478,7 +592,8 @@ class Parser {
       this.cursor++;
       return { kind: 'set', token, labels: [labels], except: allowDifference ? this.setDifference() : undefined };
     }
-    const labels = this.current.text === '}' ? [] : this.list(() => this.label());
+    if (this.current.text === '}') throw new FspError('Expected a nonempty set of action labels', this.current);
+    const labels = this.list(() => this.label());
     this.expect('}');
     return { kind: 'set', token, labels, except: allowDifference ? this.setDifference() : undefined };
   }

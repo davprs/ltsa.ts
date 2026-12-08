@@ -296,6 +296,51 @@ test('valid menu declarations fail atomically as unsupported constructs', () => 
   assert.equal(malformed.diagnostics[0].construct, undefined);
 });
 
+test('animation, constraint, and AUT import declarations have atomic unsupported diagnostics', () => {
+  const sources = [
+    ['animation', 'animation A = "scene.xml"'],
+    ['animation', 'animation A = "scene.xml" target SYS compose {B || C/{x/y}} actions {x/y} controls {start/stop}'],
+    ['constraint', 'constraint C = []!(a && b)'],
+    ['constraint', 'constraint C(N=2) = [](a[N] -> <>b[N]) + {a,b}'],
+    ['import', 'import P = "P.aut"'],
+  ];
+  for (const [construct, source] of sources) {
+    const result = compile(source);
+    assert.equal(result.ok, false, source);
+    assert.equal(result.diagnostics.length, 1, `${source}: ${JSON.stringify(result)}`);
+    assert.equal(result.diagnostics[0].code, 'unsupported-construct', `${source}: ${JSON.stringify(result)}`);
+    assert.equal(result.diagnostics[0].construct, construct);
+    assert.deepEqual(result.diagnostics[0].span, { offset: 0, length: construct.length });
+    assert.deepEqual(Object.keys(result).sort(), ['diagnostics', 'ok']);
+  }
+});
+
+test('malformed deferred declarations remain invalid source even after a valid deferred prefix', () => {
+  const sources = [
+    'menu M = {}',
+    'menu M = {go}.',
+    'animation A = scene.xml',
+    'animation A = "scene.xml" compose {}',
+    'animation A = "scene.xml" actions {}',
+    'animation A = "scene.xml" controls {c/d} actions {a/b}',
+    'constraint C() = []a',
+    'constraint C = []a + a',
+    'constraint C = []a + {}',
+    'constraint C = forall []a',
+    'constraint C = a && b',
+    'import p = "P.aut"',
+    "import P = 'P.aut",
+    'import P = "P.aut".',
+    'import P = "P.aut"\nP = (go -> ).',
+  ];
+  for (const source of sources) {
+    const result = compile(source);
+    assert.equal(result.ok, false, source);
+    assert.equal(result.diagnostics[0].code, 'invalid-source', `${source}: ${JSON.stringify(result)}`);
+    assert.equal(result.diagnostics[0].construct, undefined, source);
+  }
+});
+
 test('malformed input produces a structured source diagnostic instead of a graph', () => {
   const source = 'P = (go -> ).';
   const result = compile(source);
