@@ -1,4 +1,5 @@
 import type { OperationResult } from './diagnostics.js';
+import { validateGraphDocument } from './graph-document.js';
 import type { Lts } from './graph-document.js';
 
 function quote(value: string): string {
@@ -7,6 +8,8 @@ function quote(value: string): string {
 
 /** Aldebaran interchange with deterministic state identifiers and action tuples. */
 export function exportAUT(graph: Lts): OperationResult<string> {
+  const valid = validateGraphDocument(graph);
+  if (!valid.ok) return valid;
   const lines = [`des(${graph.initial},${graph.transitions.length},${graph.states.length})`];
   for (const edge of graph.transitions) {
     lines.push(`(${edge.from},${quote(edge.action)},${edge.to})`);
@@ -16,6 +19,8 @@ export function exportAUT(graph: Lts): OperationResult<string> {
 
 /** DOT is presentation interchange; semantic graph data remains the Lts value. */
 export function exportDOT(graph: Lts): OperationResult<string> {
+  const valid = validateGraphDocument(graph);
+  if (!valid.ok) return valid;
   const lines = [`digraph ${quote(graph.name)} {`, '  rankdir=LR;', '  node [fontname="monospace"];'];
   lines.push('  __initial [shape=point, label=""];');
   lines.push(`  __initial -> state_${graph.initial};`);

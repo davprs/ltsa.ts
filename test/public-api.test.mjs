@@ -38,6 +38,54 @@ test('compiled graphs have deterministic versioned identities independent of dis
   assert.equal(JSON.parse(JSON.stringify(first.lts)).id, first.lts.id);
 });
 
+test('graph validation accepts JSON round trips and rejects unsupported schemas atomically', () => {
+  const compiled = LTSA.compile('P = (go -> END).');
+  assert.equal(compiled.ok, true, JSON.stringify(compiled));
+  const restored = JSON.parse(JSON.stringify(compiled.lts));
+  assert.deepEqual(LTSA.validateGraphDocument(restored), { ok: true, value: restored });
+
+  const unsupported = LTSA.validateGraphDocument({ ...restored, version: 2 });
+  assert.equal(unsupported.ok, false);
+  assert.equal(unsupported.diagnostics.length, 1);
+  assert.equal(unsupported.diagnostics[0].code, 'unsupported-schema');
+  assert.equal(unsupported.diagnostics[0].span, null);
+  assert.equal('value' in unsupported, false);
+});
+
+test('graph validation rejects broken references, duplicate identities, and tampered content IDs', () => {
+  const compiled = LTSA.compile('P = (go -> END | again -> P).');
+  assert.equal(compiled.ok, true, JSON.stringify(compiled));
+  const graph = JSON.parse(JSON.stringify(compiled.lts));
+  const invalidDocuments = [
+    { ...graph, initial: 99 },
+    { ...graph, transitions: graph.transitions.map((edge, index) => index === 0 ? { ...edge, to: 99 } : edge) },
+    { ...graph, states: [...graph.states, graph.states[0]] },
+    { ...graph, transitions: graph.transitions.map(edge => ({ ...edge, id: 0 })) },
+    { ...graph, id: 'tampered' },
+  ];
+
+  for (const document of invalidDocuments) {
+    const result = LTSA.validateGraphDocument(document);
+    assert.equal(result.ok, false, JSON.stringify(document));
+    assert.equal(result.diagnostics[0].code, 'invalid-graph');
+    assert.equal(result.diagnostics[0].span, null);
+    assert.equal('value' in result, false);
+  }
+});
+
+test('graph operations reject invalid documents before producing output', () => {
+  const compiled = LTSA.compile('P = (go -> END).');
+  assert.equal(compiled.ok, true, JSON.stringify(compiled));
+  const invalid = { ...compiled.lts, id: 'tampered' };
+
+  for (const operation of [LTSA.minimize, LTSA.determinize, LTSA.exportAUT, LTSA.exportDOT]) {
+    const result = operation(invalid);
+    assert.equal(result.ok, false, operation.name);
+    assert.equal(result.diagnostics[0].code, 'invalid-graph', operation.name);
+    assert.equal('value' in result, false, operation.name);
+  }
+});
+
 test('DOT export returns structured renderer-neutral graph interchange', () => {
   const compiled = LTSA.compile('P = (start -> finish -> END).');
   assert.equal(compiled.ok, true, JSON.stringify(compiled));

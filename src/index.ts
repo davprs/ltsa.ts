@@ -2,7 +2,7 @@ import { Compiler } from './compiler.js';
 import type { ProgressProperty } from './checks.js';
 import type { Assertion } from './ltl.js';
 import type { Diagnostic, OperationResult } from './diagnostics.js';
-import { createGraphDocument } from './graph-document.js';
+import { createGraphDocument, validateGraphDocument } from './graph-document.js';
 import type { Lts } from './graph-document.js';
 import { FspError, parse } from './syntax.js';
 import { determinize as determinizeGraph, GraphLimitError, minimize as minimizeGraph } from './transform.js';
@@ -11,7 +11,7 @@ export type { Diagnostic, DiagnosticSeverity, OperationResult, SourceSpan } from
 export { exportAUT, exportDOT } from './graph-export.js';
 export { TAU } from './graph.js';
 export type { State, StateKind } from './graph.js';
-export { GRAPH_SCHEMA, GRAPH_VERSION } from './graph-document.js';
+export { GRAPH_SCHEMA, GRAPH_VERSION, validateGraphDocument } from './graph-document.js';
 export type { GraphProvenance, Lts, Transition } from './graph-document.js';
 export { checkLivelock, checkProgress, checkSafety, checkStarvation } from './checks.js';
 export type { CycleWitness, ProgressProperty, ProgressViolation, SafetyResult } from './checks.js';
@@ -29,6 +29,8 @@ function transformationFailure(operation: string, graph: Lts, error: GraphLimitE
 }
 
 export function minimize(graph: Lts): OperationResult<Lts> {
+  const valid = validateGraphDocument(graph);
+  if (!valid.ok) return valid;
   try {
     return { ok: true, value: createGraphDocument(minimizeGraph(graph), { kind: 'minimized', source: graph.id }) };
   } catch (error) {
@@ -38,6 +40,8 @@ export function minimize(graph: Lts): OperationResult<Lts> {
 }
 
 export function determinize(graph: Lts): OperationResult<Lts> {
+  const valid = validateGraphDocument(graph);
+  if (!valid.ok) return valid;
   try {
     return { ok: true, value: createGraphDocument(determinizeGraph(graph), { kind: 'determinized', source: graph.id }) };
   } catch (error) {
