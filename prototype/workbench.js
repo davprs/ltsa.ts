@@ -657,7 +657,11 @@
   function currentGraph() {
     if (!state.result) return null;
     if (state.graphView !== 'minimized') return state.result.lts;
-    if (!state.minimized) state.minimized = globalThis.LTSA.minimize(state.result.lts);
+    if (!state.minimized) {
+      const operation = globalThis.LTSA.minimize(state.result.lts);
+      if (!operation.ok) throw new Error(operation.diagnostics.map(diagnostic => diagnostic.message).join('\n'));
+      state.minimized = operation.value;
+    }
     return state.minimized;
   }
 
@@ -666,7 +670,9 @@
     stopPlayback(false);
     if (view === 'minimized' && !state.minimized) {
       try {
-        state.minimized = globalThis.LTSA.minimize(state.result.lts);
+        const operation = globalThis.LTSA.minimize(state.result.lts);
+        if (!operation.ok) throw new Error(operation.diagnostics.map(diagnostic => diagnostic.message).join('\n'));
+        state.minimized = operation.value;
       } catch (error) {
         state.graphError = `Could not minimize this LTS: ${errorMessage(error)}`;
         state.graphView = 'original';

@@ -13,8 +13,11 @@ test('the package entry point supports direct engine use without the workbench',
   assert.equal(LTSA.checkSafety(result.lts).kind, 'safe');
 
   const stateCount = result.lts.states.length;
-  const reduced = LTSA.minimize(result.lts);
-  assert.ok(reduced.states.length <= stateCount);
+  const minimized = LTSA.minimize(result.lts);
+  assert.equal(minimized.ok, true, JSON.stringify(minimized));
+  assert.ok(minimized.value.states.length <= stateCount);
+  assert.equal(minimized.value.provenance.kind, 'minimized');
+  assert.equal(minimized.value.provenance.source, result.lts.id);
   assert.equal(result.lts.states.length, stateCount, 'transformations must not mutate the input graph');
 });
 

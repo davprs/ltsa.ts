@@ -1,11 +1,11 @@
 import { Compiler } from './compiler.js';
 import type { ProgressProperty } from './checks.js';
 import type { Assertion } from './ltl.js';
-import type { Diagnostic } from './diagnostics.js';
+import type { Diagnostic, OperationResult } from './diagnostics.js';
 import { createGraphDocument } from './graph-document.js';
 import type { Lts } from './graph-document.js';
 import { FspError, parse } from './syntax.js';
-import { determinize as determinizeGraph, minimize as minimizeGraph } from './transform.js';
+import { determinize as determinizeGraph, GraphLimitError, minimize as minimizeGraph } from './transform.js';
 
 export type { Diagnostic, DiagnosticSeverity, OperationResult, SourceSpan } from './diagnostics.js';
 export { exportAUT, exportDOT } from './graph-export.js';
@@ -18,12 +18,32 @@ export type { CycleWitness, ProgressProperty, ProgressViolation, SafetyResult } 
 export { checkAssertion } from './ltl.js';
 export type { Assertion, AssertionOptions, AssertionResult } from './ltl.js';
 
-export function minimize(graph: Lts): Lts {
-  return createGraphDocument(minimizeGraph(graph), { kind: 'minimized', source: graph.id });
+function transformationFailure(operation: string, graph: Lts, error: GraphLimitError): OperationResult<never> {
+  return {
+    ok: false,
+    diagnostics: [{
+      code: 'state-limit', severity: 'error', message: error.message, span: null,
+      operation, graph: graph.id,
+    }],
+  };
 }
 
-export function determinize(graph: Lts): Lts {
-  return createGraphDocument(determinizeGraph(graph), { kind: 'determinized', source: graph.id });
+export function minimize(graph: Lts): OperationResult<Lts> {
+  try {
+    return { ok: true, value: createGraphDocument(minimizeGraph(graph), { kind: 'minimized', source: graph.id }) };
+  } catch (error) {
+    if (error instanceof GraphLimitError) return transformationFailure('minimize', graph, error);
+    throw error;
+  }
+}
+
+export function determinize(graph: Lts): OperationResult<Lts> {
+  try {
+    return { ok: true, value: createGraphDocument(determinizeGraph(graph), { kind: 'determinized', source: graph.id }) };
+  } catch (error) {
+    if (error instanceof GraphLimitError) return transformationFailure('determinize', graph, error);
+    throw error;
+  }
 }
 
 export type CompileResult =

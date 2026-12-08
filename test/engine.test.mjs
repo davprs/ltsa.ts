@@ -26,7 +26,9 @@ test('safety finds the shortest reachable error but lets an END terminate succes
 test('observation minimization merges equivalent states and retains the original graph', () => {
   const { lts } = compile('P = (left -> L | right -> R), L = (tick -> P), R = (tick -> P).');
   assert.equal(lts.states.length, 3);
-  const reduced = minimize(lts);
+  const minimized = minimize(lts);
+  assert.equal(minimized.ok, true, JSON.stringify(minimized));
+  const reduced = minimized.value;
   assert.equal(reduced.states.length, 2);
   const initial = reduced.transitions.filter(edge => edge.from === reduced.initial);
   assert.deepEqual(initial.map(edge => edge.action), ['left', 'right']);
@@ -123,11 +125,12 @@ test('determinization preserves a deadlock when an END branch masks a STOP branc
   `;
   const original = compile(source);
   assert.equal(original.ok, true, JSON.stringify(original));
-  const direct = determinize(original.lts);
+  const determinized = determinize(original.lts);
+  assert.equal(determinized.ok, true, JSON.stringify(determinized));
   const flaggedResult = compile(`deterministic ${source}`);
   assert.equal(flaggedResult.ok, true, JSON.stringify(flaggedResult));
 
-  for (const graph of [direct, flaggedResult.lts]) {
+  for (const graph of [determinized.value, flaggedResult.lts]) {
     const result = checkSafety(graph);
     assert.equal(result.kind, 'deadlock');
     assert.deepEqual(result.trace.map(edge => edge.action), ['a', 'x']);

@@ -12,6 +12,8 @@ export interface Diagnostic {
   readonly message: string;
   /** Null for operation-level diagnostics with no applicable source location. */
   readonly span: SourceSpan | null;
+  readonly operation?: string;
+  readonly graph?: string;
 }
 
 export type OperationResult<T> =
