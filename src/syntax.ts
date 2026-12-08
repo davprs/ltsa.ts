@@ -10,6 +10,12 @@ export class FspError extends Error {
   }
 }
 
+export class UnsupportedConstructError extends FspError {
+  constructor(readonly construct: string, token: Token) {
+    super(`Construct '${construct}' is not supported`, token);
+  }
+}
+
 export function lex(source: string): Token[] {
   const pattern = /\s+|\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|"(?:[^"\\\r\n]|\\.)*"|'[A-Za-z_][\w]*|0[xX][a-fA-F\d]+|\d+|[A-Za-z_][\w]*|<->|->|\.\.|\|\||&&|==|!=|<=|>=|<<|>>|::|<>|\[\]|[()[\]{}.,;:=|+*/%\-!~<>&^\\@#?]/y;
   const tokens: Token[] = [];
@@ -241,7 +247,7 @@ class Parser {
           this.name();
           this.expect('=');
           this.label();
-          break;
+          throw new UnsupportedConstructError('menu', declaration);
         case 'fluent': {
           this.cursor++;
           const name = this.name();

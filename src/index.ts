@@ -4,7 +4,7 @@ import type { Assertion } from './ltl.js';
 import type { Diagnostic, OperationResult } from './diagnostics.js';
 import { createGraphDocument, validateGraphDocument } from './graph-document.js';
 import type { Lts } from './graph-document.js';
-import { FspError, parse } from './syntax.js';
+import { FspError, parse, UnsupportedConstructError } from './syntax.js';
 import { determinize as determinizeGraph, GraphLimitError, minimize as minimizeGraph } from './transform.js';
 
 export type { Diagnostic, DiagnosticSeverity, OperationResult, SourceSpan } from './diagnostics.js';
@@ -91,10 +91,11 @@ export function compile(source: string, target?: string): CompileResult {
     return {
       ok: false,
       diagnostics: [{
-        code: 'invalid-source',
+        code: error instanceof UnsupportedConstructError ? 'unsupported-construct' : 'invalid-source',
         severity: 'error',
         message: error.message,
         span: { offset: error.token.offset, length: error.token.text.length },
+        ...(error instanceof UnsupportedConstructError ? { construct: error.construct } : {}),
       }],
     };
   }

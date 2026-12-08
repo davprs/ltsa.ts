@@ -265,6 +265,24 @@ test('duplicate index variables are diagnosed instead of shadowing outer binding
   }
 });
 
+test('valid menu declarations fail atomically as unsupported constructs', () => {
+  const source = 'P = (go -> P).\nmenu RUN = {go, stop}';
+  const result = compile(source);
+  assert.equal(result.ok, false, JSON.stringify(result));
+  assert.deepEqual(Object.keys(result).sort(), ['diagnostics', 'ok']);
+  assert.equal(result.diagnostics.length, 1);
+  assert.equal(result.diagnostics[0].code, 'unsupported-construct');
+  assert.equal(result.diagnostics[0].severity, 'error');
+  assert.equal(result.diagnostics[0].construct, 'menu');
+  assert.match(result.diagnostics[0].message, /menu/);
+  assert.deepEqual(result.diagnostics[0].span, { offset: source.indexOf('menu'), length: 'menu'.length });
+
+  const malformed = compile('menu RUN {go}');
+  assert.equal(malformed.ok, false);
+  assert.equal(malformed.diagnostics[0].code, 'invalid-source');
+  assert.equal(malformed.diagnostics[0].construct, undefined);
+});
+
 test('malformed input produces a structured source diagnostic instead of a graph', () => {
   const source = 'P = (go -> ).';
   const result = compile(source);
