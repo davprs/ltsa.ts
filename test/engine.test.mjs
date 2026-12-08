@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkAssertion, checkLivelock, checkProgress, checkSafety, checkStarvation, compile, minimize } from '../dist/index.js';
+import { checkAssertion, checkLivelock, checkProgress, checkSafety, checkStarvation, compile, determinize, minimize } from '../dist/index.js';
 
 test('action prefix and recursion produce a cycle; STOP and END are distinct', () => {
   const result = compile('P = (tick -> P | stop -> STOP | finish -> END).');
@@ -32,6 +32,33 @@ test('observation minimization merges equivalent states and retains the original
   assert.deepEqual(initial.map(edge => edge.action), ['left', 'right']);
   assert.equal(initial[0].to, initial[1].to);
   assert.equal(lts.states.length, 3);
+});
+
+test('minimization cannot confuse a user action with successful termination', () => {
+  const action = '\0END';
+  const reduced = minimize({
+    name: 'COLLISION', initial: 0, alphabet: ['left', 'right', action],
+    states: [{ id: 0, kind: 'normal' }, { id: 1, kind: 'normal' }, { id: 2, kind: 'normal' }, { id: 3, kind: 'end' }],
+    transitions: [
+      { from: 0, action: 'left', to: 1 }, { from: 0, action: 'right', to: 2 },
+      { from: 1, action: 'tau', to: 3 }, { from: 2, action: 'tau', to: 3 }, { from: 2, action, to: 3 },
+    ],
+  });
+  const initial = reduced.transitions.filter(edge => edge.from === reduced.initial);
+  assert.equal(initial.length, 2);
+  assert.notEqual(initial[0].to, initial[1].to);
+  assert.ok(reduced.transitions.some(edge => edge.action === action));
+});
+
+test('determinization merges nondeterministic successors into subset states', () => {
+  const { lts } = compile('P = (start -> LEFT | start -> RIGHT), LEFT = (left -> P), RIGHT = (right -> P).');
+  const deterministic = determinize(lts);
+  assert.equal(deterministic.states.length, 2);
+  assert.equal(deterministic.transitions.length, 3);
+  assert.deepEqual(new Set(deterministic.transitions.map(edge => edge.action)), new Set(['start', 'left', 'right']));
+  const successors = deterministic.transitions.filter(edge => edge.from === deterministic.initial);
+  assert.equal(successors.length, 1);
+  assert.equal(successors[0].action, 'start');
 });
 
 test('a bounded indexed process enables only the guarded actions at each state', () => {
@@ -109,4 +136,11 @@ test('malformed input produces a source diagnostic instead of a graph', () => {
   const result = compile(source);
   assert.equal(result.ok, false);
   assert.equal(result.diagnostics[0].offset, source.indexOf(')'));
+});
+
+test('successful compilation exposes non-fatal diagnostics in the same result field', () => {
+  const result = compile('P = (go -> MISSING).');
+  assert.equal(result.ok, true);
+  assert.match(result.diagnostics[0].message, /Undefined state 'MISSING'/);
+  assert.equal(result.lts.states.at(-1).kind, 'error');
 });

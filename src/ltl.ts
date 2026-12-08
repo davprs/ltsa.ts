@@ -145,7 +145,7 @@ export function bindAssertions(program: Program, expressions: Expressions): Reco
       case 'W':
         return table.binary(positive ? 'or' : 'and', table.binary(positive ? 'until' : 'release', left(), right()),
           table.binary(positive ? 'release' : 'until', positive ? 0 : 1, left()));
-      default: throw new Error(`Unknown LTL operator '${syntax.operation}'`);
+      default: throw new Error('Unknown LTL operator');
     }
   }
   return Object.fromEntries(Array.from(program.assertions, ([name, syntax]) => [name, {

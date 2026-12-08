@@ -114,29 +114,26 @@ export function checkProgress(lts: Lts, properties?: readonly ProgressProperty[]
   return violations;
 }
 
-/** Find a reachable cycle of internal actions, whether or not a visible exit is enabled. */
-export function checkLivelock(lts: Lts): CycleWitness | undefined {
+function firstReachableCycle(lts: Lts, candidateEdges: readonly Transition[][]): CycleWitness | undefined {
   const edges = outgoing(lts);
-  const silent = edges.map(list => list.filter(edge => edge.action === TAU));
-  for (const group of components(silent)) {
+  for (const group of components(candidateEdges)) {
     const ids = new Set(group);
-    const edge = group.flatMap(state => silent[state]).find(step => ids.has(step.to));
+    const edge = group.flatMap(state => candidateEdges[state]).find(step => ids.has(step.to));
     if (!edge) continue;
-    const walk = witness(lts.initial, edges, silent, ids, edge);
+    const walk = witness(lts.initial, edges, candidateEdges, ids, edge);
     if (walk) return walk;
   }
 }
 
+/** Find a reachable cycle of internal actions, whether or not a visible exit is enabled. */
+export function checkLivelock(lts: Lts): CycleWitness | undefined {
+  const silent = outgoing(lts).map(list => list.filter(edge => edge.action === TAU));
+  return firstReachableCycle(lts, silent);
+}
+
 /** Find a reachable infinite execution that avoids all requested actions, without assuming fairness. */
 export function checkStarvation(lts: Lts, actions: readonly string[]): CycleWitness | undefined {
-  const edges = outgoing(lts);
   const sought = new Set(actions);
-  const avoiding = edges.map(list => list.filter(edge => !sought.has(edge.action)));
-  for (const group of components(avoiding)) {
-    const ids = new Set(group);
-    const edge = group.flatMap(state => avoiding[state]).find(step => ids.has(step.to));
-    if (!edge) continue;
-    const walk = witness(lts.initial, edges, avoiding, ids, edge);
-    if (walk) return walk;
-  }
+  const avoiding = outgoing(lts).map(list => list.filter(edge => !sought.has(edge.action)));
+  return firstReachableCycle(lts, avoiding);
 }

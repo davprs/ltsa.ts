@@ -5,7 +5,7 @@ import type { Lts, State, StateKind, Transition } from './graph.js';
 import { FspError } from './syntax.js';
 import type { AlphabetModifiers, Call, CompositeExpr, Definition, Program, Relabel, StateExpr, Token, Value } from './syntax.js';
 import type { Diagnostic } from './index.js';
-import { determinize, GraphLimitError, minimize, minimizeProcess } from './transform.js';
+import { determinize, GraphLimitError, minimize, minimizeSequential } from './transform.js';
 import type { ProgressProperty } from './checks.js';
 import { bindAssertions } from './ltl.js';
 
@@ -114,8 +114,8 @@ export class Compiler {
     const ids = new Map<string, number>();
     const pending: Destination[] = [];
     const reported = new Set<string>();
-    const resolves = new Map<string, Destination>();
-    const resolving = new Set<string>();
+    const resolvedStates = new Map<string, Destination>();
+    const resolutionInProgress = new Set<string>();
     const stop: Destination = { kind: 'stop', key: 'stop' };
     const end: Destination = { kind: 'end', key: 'end' };
     const error: Destination = { kind: 'error', key: 'error' };
@@ -143,11 +143,11 @@ export class Compiler {
       return id;
     }
 
-    const resolved = (key: string, token: Token): Destination => {
+    const resolveState = (key: string, token: Token): Destination => {
       if (key === 'STOP') return stop;
       if (key === 'END') return end;
       if (key === 'ERROR') return error;
-      const cached = resolves.get(key);
+      const cached = resolvedStates.get(key);
       if (cached) return cached;
       const state = explicit.get(key);
       if (!state) {
@@ -158,17 +158,17 @@ export class Compiler {
         }
         return error;
       }
-      if (resolving.has(key)) throw new FspError(`Unguarded reference to '${key}'`, token);
-      resolving.add(key);
-      const result = destination(state.expression, state.env, `state:${key}`, state.accepting);
-      resolving.delete(key);
-      resolves.set(key, result);
+      if (resolutionInProgress.has(key)) throw new FspError(`Unguarded reference to '${key}'`, token);
+      resolutionInProgress.add(key);
+      const result = destinationForExpression(state.expression, state.env, `state:${key}`, state.accepting);
+      resolutionInProgress.delete(key);
+      resolvedStates.set(key, result);
       return result;
     };
 
     const sequenceSteps = new Map<Lts, Transition[][]>();
     const sequenceIds = new Map<Lts, number>();
-    const insert = (graph: Lts, state: number, next: Continuation): Destination => {
+    const insertSequence = (graph: Lts, state: number, next: Continuation): Destination => {
       if (graph.states[state].kind === 'end') return next.resolve();
       if (graph.states[state].kind === 'error') return error;
       if (!sequenceIds.has(graph)) {
@@ -179,16 +179,16 @@ export class Compiler {
       return { kind: 'sequence', key: `seq:${sequenceIds.get(graph)}:${state}:${next.key}`, graph, state, next };
     };
 
-    const destination = (expression: StateExpr, env: Environment, key: string, accepting?: string): Destination => {
+    const destinationForExpression = (expression: StateExpr, env: Environment, key: string, accepting?: string): Destination => {
       switch (expression.kind) {
         case 'if': {
           const branch = expressions.truth(expression.condition, env) ? expression.yes : expression.no;
-          return branch ? destination(branch, env, key, accepting) : stop;
+          return branch ? destinationForExpression(branch, env, key, accepting) : stop;
         }
         case 'choice': return { kind: 'normal', key, env, choice: expression, accepting };
         case 'reference': {
           const lookup = [expression.name.text, ...expression.indices.map(index => expressions.value(index, env))].join('.');
-          let target: Continuation = { key: `ref:${lookup}`, resolve: () => resolved(lookup, expression.name) };
+          let target: Continuation = { key: `ref:${lookup}`, resolve: () => resolveState(lookup, expression.name) };
           for (let index = expression.sequence.length - 1; index >= 0; index--) {
             const call = expression.sequence[index];
             const graphs = this.resolve(call, env);
@@ -196,7 +196,7 @@ export class Compiler {
             if (!graph.states.some(state => state.kind === 'end')) throw new FspError(`Process '${call.name.text}' does not terminate with END`, call.name);
             const tail = target;
             // Resolve the continuation only on END, so a sequence may loop back to its own entry.
-            const instance = insert(graph, graph.initial, tail);
+            const instance = insertSequence(graph, graph.initial, tail);
             target = { key: instance.key, resolve: () => instance };
           }
           return target.resolve();
@@ -204,13 +204,13 @@ export class Compiler {
       }
     };
 
-    const initial = resolved(definition.name.text, definition.name);
+    const initial = resolveState(definition.name.text, definition.name);
     if (initial.kind === 'error') {
       states.push({ id: 0, kind: 'normal' });
       transitions.push({ from: 0, action: TAU, to: register(error) });
     } else register(initial);
     // An LTSA alphabet includes actions from declared states even when they are unreachable.
-    for (const key of explicit.keys()) register(resolved(key, definition.name));
+    for (const key of explicit.keys()) register(resolveState(key, definition.name));
     for (const state of pending) {
       const from = ids.get(state.key)!;
       const add = (action: string, next: Destination) => {
@@ -218,13 +218,13 @@ export class Compiler {
         transitions.push({ from, action, to: register(next) });
       };
       if (state.kind === 'sequence') {
-        for (const { action, to } of sequenceSteps.get(state.graph)![state.state]) add(action, insert(state.graph, to, state.next));
+        for (const { action, to } of sequenceSteps.get(state.graph)![state.state]) add(action, insertSequence(state.graph, to, state.next));
       } else if (state.kind === 'normal') {
         let step = 0;
         for (const branch of state.choice.branches) {
           if (branch.guard && !expressions.truth(branch.guard, state.env)) continue;
           for (const { text, env } of expressions.labels(branch.action, state.env)) {
-            add(text, destination(branch.next, env, `edge:${from}:${step++}`));
+            add(text, destinationForExpression(branch.next, env, `edge:${from}:${step++}`));
           }
         }
         if (state.accepting) add(state.accepting, state);
@@ -283,7 +283,7 @@ export class Compiler {
     const compound = definition.kind === 'composite';
     try {
       if (definition.flags.has('deterministic') || compound && definition.flags.has('property')) graph = determinize(graph);
-      else if (definition.flags.has('minimal')) graph = compound ? minimize(graph) : minimizeProcess(graph);
+      else if (definition.flags.has('minimal')) graph = compound ? minimize(graph) : minimizeSequential(graph);
     } catch (error) {
       if (!(error instanceof GraphLimitError)) throw error;
       throw new FspError(error.message, definition.name);

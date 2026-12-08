@@ -60,9 +60,10 @@ public final class Reference {
                     graph = model.composition;
                 }
                 String operation = request.length > 2 ? request[2] : "graph";
-                if (operation.equals("minimize")) {
+                if (operation.equals("minimize") || operation.equals("determinize")) {
                     model.composition = graph;
-                    model.minimise(QUIET);
+                    if (operation.equals("minimize")) model.minimise(QUIET);
+                    else model.determinise(QUIET);
                     graph = model.composition;
                 } else if (operation.equals("safety") || operation.equals("progress") || operation.startsWith("ltl:") || operation.startsWith("ltl-unfair:")) {
                     Capture check = new Capture();

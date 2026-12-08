@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { checkAssertion, checkProgress, checkSafety, compile, minimize } from '../../dist/index.js';
+import { checkAssertion, checkProgress, checkSafety, compile, determinize, minimize } from '../../dist/index.js';
 
 const revision = '67aa3f3c0bb9c287282a81c9fc829ef16abe6918';
 const checksum = 'de593d4a9feeb358033f3be361ab8fc802ddf205b701553bd862da92b6f32c91';
@@ -18,6 +18,7 @@ const mtsaCases = [
 ];
 const operations = [
   ['chapter3_lts/Twobuff.lts', 'TWOBUF', 'minimize'],
+  ['chapter3_lts/Twobuff.lts', 'TWOBUF', 'determinize'],
   ['chapter6_lts/DiningPhilosophers.lts', 'DINERS', 'safety'],
   ['chapter6_lts/DeadlockFreePhilosophers.lts', 'DINERS', 'safety'],
   ['chapter7_lts/Mutex_property.lts', 'CHECK', 'safety'],
@@ -262,7 +263,8 @@ function main() {
         const result = compile(source, target);
         const problem = !result.ok ? result.diagnostics.map(({ message, offset }) => `${message} (${offset})`).join('; ')
           : 'check' in expected ? compareCheck(expected.check, result, operation)
-            : compare(expected, operation === 'minimize' ? minimize(result.lts) : result.lts);
+            : compare(expected, operation === 'minimize' ? minimize(result.lts)
+              : operation === 'determinize' ? determinize(result.lts) : result.lts);
         if (problem) {
           console.error(`FAIL ${label} — ${problem}`);
           failed++;

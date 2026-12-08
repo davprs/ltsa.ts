@@ -98,10 +98,12 @@ export type CompositeExpr =
   | { kind: 'group'; children: readonly CompositeExpr[]; prefix?: Label; access?: Label; relabel?: readonly Relabel[] }
   | ({ kind: 'call'; prefix?: Label; access?: Label; relabel?: readonly Relabel[] } & Call);
 
+export type DefinitionFlag = 'compose' | 'minimal' | 'deterministic' | 'property';
+
 interface DefinitionBase extends AlphabetModifiers {
   readonly name: Token;
   readonly parameters: readonly { readonly name: Token; readonly value: Expr }[];
-  readonly flags: ReadonlySet<string>;
+  readonly flags: ReadonlySet<DefinitionFlag>;
 }
 export type Definition =
   | (DefinitionBase & { kind: 'process'; states: readonly StateDef[] })
@@ -117,10 +119,12 @@ export interface ProgressDeclaration {
   readonly condition?: Label;
 }
 
+export type BinaryFormulaOperator = 'U' | 'W' | 'R' | '->' | '<->' | '||' | '&&';
+
 export type FormulaExpr =
   | { kind: 'atom'; name: Token; indices: readonly Domain[]; action?: Label }
   | { kind: 'unary'; operation: '!' | '[]' | '<>' | 'X'; body: FormulaExpr }
-  | { kind: 'binary'; operation: string; left: FormulaExpr; right: FormulaExpr }
+  | { kind: 'binary'; operation: BinaryFormulaOperator; left: FormulaExpr; right: FormulaExpr }
   | { kind: 'quantifier'; every: boolean; domains: readonly Domain[]; body: FormulaExpr };
 
 export interface FluentDeclaration {
@@ -150,7 +154,8 @@ const keywords = new Set([
   'const', 'range', 'set', 'progress', 'menu', 'animation', 'fluent', 'assert', 'constraint', 'import',
   'if', 'then', 'else', 'when', 'forall', 'exists', 'compose', 'minimal', 'deterministic', 'property', 'initially',
 ]);
-const flags = new Set(['compose', 'minimal', 'deterministic', 'property']);
+const flags = new Set<DefinitionFlag>(['compose', 'minimal', 'deterministic', 'property']);
+const isDefinitionFlag = (text: string): text is DefinitionFlag => flags.has(text as DefinitionFlag);
 const formulaPrecedence = new Map([['<->', 1], ['->', 2], ['||', 3], ['&&', 4], ['U', 5], ['W', 5], ['R', 5]]);
 
 export function parse(source: string): Program {
@@ -276,7 +281,7 @@ class Parser {
   private formula(minimum = 1): FormulaExpr {
     let left = this.formulaAtom();
     for (let level = formulaPrecedence.get(this.current.text) ?? 0; level >= minimum; level = formulaPrecedence.get(this.current.text) ?? 0) {
-      const operation = this.tokens[this.cursor++].text;
+      const operation = this.tokens[this.cursor++].text as BinaryFormulaOperator;
       left = { kind: 'binary', operation, left, right: this.formula(level + (operation === '->' ? 0 : 1)) };
     }
     return left;
@@ -307,8 +312,8 @@ class Parser {
   }
 
   private definition(): Definition {
-    const modifiers = new Set<string>();
-    while (flags.has(this.current.text)) modifiers.add(this.tokens[this.cursor++].text);
+    const modifiers = new Set<DefinitionFlag>();
+    while (isDefinitionFlag(this.current.text)) modifiers.add(this.tokens[this.cursor++].text as DefinitionFlag);
     const composite = this.take('||');
     const name = this.name();
     const parameters = this.take('(') ? this.list(() => {

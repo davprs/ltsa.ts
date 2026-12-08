@@ -22,7 +22,8 @@ export type CompileResult =
     readonly ok: true;
     readonly lts: Lts;
     readonly targets: readonly string[];
-    readonly warnings: readonly Diagnostic[];
+    /** Non-fatal diagnostics; unsuccessful compilation reports errors in the same field. */
+    readonly diagnostics: readonly Diagnostic[];
     readonly progress: readonly ProgressProperty[];
     readonly assertions: Readonly<Record<string, Assertion>>;
   }
@@ -38,7 +39,7 @@ export function compile(source: string, target?: string): CompileResult {
     }
     const compiler = new Compiler(program);
     return {
-      ok: true, lts: compiler.compile(selected), targets, warnings: compiler.warnings,
+      ok: true, lts: compiler.compile(selected), targets, diagnostics: compiler.warnings,
       progress: compiler.progress(), assertions: compiler.assertions(),
     };
   } catch (error) {

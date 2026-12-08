@@ -3,12 +3,13 @@ import type { Lts, State, Transition } from './graph.js';
 
 export class GraphLimitError extends RangeError {}
 
-/** Partition by mutually matching successors after closing over internal actions. */
+/** Minimize a composed LTS using LTSA-style observation equivalence and tau bypasses. */
 export function minimize(input: Lts): Lts {
   return minimizeComposition(reachable(input));
 }
 
-export function minimizeProcess(input: Lts): Lts {
+/** Primitive processes use LTSA's direct state partition rather than composition tau bypasses. */
+export function minimizeSequential(input: Lts): Lts {
   return quotient(input);
 }
 
@@ -47,12 +48,10 @@ function quotient(graph: Lts): Lts {
   const edges = outgoing(graph);
   const hasTau = graph.transitions.some(edge => edge.action === TAU);
   const closure = hasTau ? closures(graph, edges) : undefined;
-  const endMarker = '\0END';
   const observed = closure ? closure.map((states, from) => {
     const steps: Transition[] = [];
     for (const state of states) {
       steps.push({ from, action: TAU, to: state });
-      if (graph.states[state].kind === 'end') steps.push({ from, action: endMarker, to: state });
       for (const edge of edges[state]) {
         if (edge.action === TAU) continue;
         for (const to of closure[edge.to]) steps.push({ from, action: edge.action, to });
@@ -60,7 +59,10 @@ function quotient(graph: Lts): Lts {
     }
     return steps;
   }) : edges;
-  let classes: number[] = graph.states.map(({ kind }) => kind === 'error' ? 2 : !hasTau && kind === 'end' ? 1 : 0);
+  const accepting = closure
+    ? closure.map(group => group.some(state => graph.states[state].kind === 'end'))
+    : graph.states.map(state => state.kind === 'end');
+  let classes: number[] = graph.states.map(({ id, kind }) => kind === 'error' ? 2 : accepting[id] ? 1 : 0);
   let count = new Set(classes).size;
   while (true) {
     const groups = new Map<string, number>();
