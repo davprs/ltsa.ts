@@ -72,6 +72,22 @@ A manifest outcome in which classic V3.0 accepts a deferred construct and the Ty
 
 A manifest outcome in which exploration or the Java oracle exceeds an explicit state, transition, memory, or time budget. It is neither a semantic pass nor a semantic mismatch and must remain visible in compatibility reporting.
 
+## Release-core and extended corpus
+
+The **release-core corpus** is the required representative semantic evidence and must complete without resource limits. The **extended corpus** retains the complete census and predeclared stress cases; its limits remain visible and never count as semantic passes. Moving a baseline entry between them requires an explicit scope rationale.
+
+## Release candidate
+
+One immutable commit and its clean-checkout production artifacts undergoing the complete acceptance matrix. Every mandatory result and manual review identifies the same candidate; later changes require new evidence.
+
+## Strict compatibility accounting
+
+The requirement that every manifest entry has exactly one classified observed outcome, with no silent target discovery omissions, skipped cases, or limited results included in the semantic-pass count.
+
+## Reference environment
+
+The designated, recorded hardware and runtime configuration on which absolute performance gates are evaluated. Measurements from another environment remain evidence but cannot silently waive a reference-environment failure.
+
 ## Original LTS
 
 The immutable, reachable graph produced directly by compilation and composition before an explicit Minimise or determinization transformation. **Original** restores this retained value; it does not invert another transformation.
