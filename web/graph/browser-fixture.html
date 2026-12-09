@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Graph renderer browser fixture</title>
+    <style>
+      :root {
+        --paper: #fff8f2; --surface: #fff; --paper-low: #faf2eb; --paper-mid: #f4ede6;
+        --ink: #1e1b17; --muted: #485351; --teal: #005c55; --amber: #854800;
+        --amber-soft: #fef3c7; --red: #a91414; --red-soft: #ffdad6;
+        --line: #bdc9c6; --line-strong: #6e7977; --mono: monospace; --radius: 6px;
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; padding: 16px; background: var(--paper); color: var(--ink); font: 14px/1.5 sans-serif; }
+      button, input { font: inherit; }
+      .fixture-controls { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+      .fixture-controls output { padding: 5px; }
+    </style>
+  </head>
+  <body>
+    <main id="app"></main>
+    <script type="module" src="./__fixtures__/browser.ts"></script>
+  </body>
+</html>

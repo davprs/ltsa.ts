@@ -202,18 +202,24 @@ test('incomplete declarations do not consume following definitions or invent sem
   assert.equal(result.value.diagnostics.some(item => item.code === 'undefined-state'), false);
 });
 
-test('every valid deferred construct is reported once at its exact source range', () => {
+test('menu, animation, constraint, and import declarations expose supported editor symbols without deferred warnings', () => {
   const source = 'menu M = {a}\nanimation A = "x" target P\nconstraint C = []a\nimport I = "x.aut"\nP = (a -> P).';
   const language = new FspLanguageService();
   const diagnostics = language.open(uri, source).value.diagnostics;
-  assert.deepEqual(diagnostics.map(item => item.construct), ['menu', 'animation', 'constraint', 'import']);
-  for (const diagnostic of diagnostics) {
-    assert.equal(diagnostic.code, 'unsupported-construct');
-    assert.equal(source.slice(diagnostic.span.offset, diagnostic.span.offset + diagnostic.span.length), diagnostic.construct);
-  }
+  assert.deepEqual(diagnostics, []);
+  const symbols = language.documentSymbols(uri).value;
+  assert.deepEqual(symbols.map(symbol => [symbol.name, symbol.kind]), [
+    ['M', 'menu'], ['A', 'animation'], ['C', 'constraint'], ['I', 'import'], ['P', 'process'],
+  ]);
+  assert.equal(language.hover(uri, positionOf(source, 'M =')).value.contents.value.includes('animation-menu actions'), true);
+  const animationTarget = positionOf(source, 'P\nconstraint');
+  assert.deepEqual(language.definition(uri, animationTarget).value.map(location => location.range), [{
+    start: { line: 4, character: 0 }, end: { line: 4, character: 1 },
+  }]);
+  assert.deepEqual(language.references(uri, animationTarget, true).value.length, 2);
 });
 
-test('malformed deferred syntax remains invalid-source and bad characters terminate recovery', () => {
+test('malformed supported syntax remains invalid-source and bad characters terminate recovery', () => {
   const language = new FspLanguageService();
   const malformed = language.open(uri, 'import I = "unterminated\nP = (a -> P).').value;
   assert.deepEqual(malformed.diagnostics.map(item => item.code), ['invalid-source']);
@@ -457,12 +463,14 @@ test('completion recovers at a newline after an escaped string character', () =>
   assert.ok(labels(language.completion(uri, endOf(source))).includes('when'));
 });
 
-test('top-level completion excludes deferred constructs and internal tau', () => {
+test('top-level completion includes every supported declaration and excludes internal tau', () => {
   const language = new FspLanguageService();
   language.open(uri, '');
   const items = labels(language.completion(uri, { line: 0, character: 0 }));
-  for (const expected of ['const', 'range', 'set', 'progress', 'fluent', 'assert']) assert.ok(items.includes(expected));
-  for (const excluded of ['menu', 'animation', 'constraint', 'import', 'tau']) assert.ok(!items.includes(excluded));
+  for (const expected of ['const', 'range', 'set', 'progress', 'fluent', 'assert', 'menu', 'animation', 'constraint', 'import']) {
+    assert.ok(items.includes(expected), expected);
+  }
+  assert.ok(!items.includes('tau'));
 });
 
 test('UTF-16 positions handle CRLF, tabs, and non-BMP comments without clamping', () => {

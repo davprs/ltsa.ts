@@ -1,14 +1,20 @@
 import { outgoing, reachable, TAU } from './graph.js';
 import type { Lts, State, Transition } from './graph.js';
-import { DEFAULT_MAX_STATES, WorkBudget } from './resources.js';
+import { DEFAULT_MAX_STATES, DEFAULT_MAX_TRANSITIONS, WorkBudget } from './resources.js';
 
 /** Partition by mutually matching weak successors after closing over internal actions. */
-export function minimize(input: Lts, control = new WorkBudget('Minimization'), maxStates = DEFAULT_MAX_STATES): Lts {
-  return quotient(reachable(input, control), control, maxStates);
+export function minimize(
+  input: Lts, control = new WorkBudget('Minimization'), maxStates = DEFAULT_MAX_STATES,
+  maxTransitions = DEFAULT_MAX_TRANSITIONS,
+): Lts {
+  return quotient(reachable(input, control), control, maxStates, maxTransitions);
 }
 
-export function minimizeProcess(input: Lts, control = new WorkBudget('Minimization'), maxStates = DEFAULT_MAX_STATES): Lts {
-  return quotient(input, control, maxStates);
+export function minimizeProcess(
+  input: Lts, control = new WorkBudget('Minimization'), maxStates = DEFAULT_MAX_STATES,
+  maxTransitions = DEFAULT_MAX_TRANSITIONS,
+): Lts {
+  return quotient(input, control, maxStates, maxTransitions);
 }
 
 function closures(graph: Lts, edges: readonly Transition[][], control: WorkBudget): number[][] {
@@ -28,7 +34,7 @@ function closures(graph: Lts, edges: readonly Transition[][], control: WorkBudge
   });
 }
 
-function quotient(graph: Lts, control: WorkBudget, maxStates: number): Lts {
+function quotient(graph: Lts, control: WorkBudget, maxStates: number, maxTransitions: number): Lts {
   control.checkCancellation();
   const edges = outgoing(graph);
   const hasTau = graph.transitions.some(edge => edge.action === TAU);
@@ -73,21 +79,32 @@ function quotient(graph: Lts, control: WorkBudget, maxStates: number): Lts {
   for (const state of graph.states) {
     if (state.kind !== 'normal') states[classes[state.id]] = { id: classes[state.id], kind: state.kind };
   }
-  const transitions = graph.transitions.flatMap(edge => {
+  const transitions: Transition[] = [];
+  for (const edge of graph.transitions) {
     control.step();
     const from = classes[edge.from];
     const to = classes[edge.to];
-    return from === to && edge.action === TAU ? [] : [{ from, action: edge.action, to }];
-  });
+    if (from === to && edge.action === TAU) continue;
+    control.ensureTransitions(
+      transitions.length + 1, maxTransitions, `Minimization exceeds the ${maxTransitions}-transition limit`,
+    );
+    transitions.push({ from, action: edge.action, to });
+  }
   return reachable({ ...graph, states, transitions, initial: classes[graph.initial] }, control);
 }
 
 /** Subset construction over visible actions, with internal actions treated as epsilon. */
-export function determinize(input: Lts, control = new WorkBudget('Determinization'), maxStates = DEFAULT_MAX_STATES): Lts {
+export function determinize(
+  input: Lts, control = new WorkBudget('Determinization'), maxStates = DEFAULT_MAX_STATES,
+  maxTransitions = DEFAULT_MAX_TRANSITIONS,
+): Lts {
   const graph = reachable(input, control);
   const edges = outgoing(graph);
   if (edges.every(steps => !steps.some(edge => edge.action === TAU) && new Set(steps.map(edge => edge.action)).size === steps.length)) {
     control.ensureStates(graph.states.length, maxStates, `Determinization exceeds the ${maxStates}-state limit`);
+    control.ensureTransitions(
+      graph.transitions.length, maxTransitions, `Determinization exceeds the ${maxTransitions}-transition limit`,
+    );
     return graph;
   }
   const closure = closures(graph, edges, control);
@@ -124,7 +141,12 @@ export function determinize(input: Lts, control = new WorkBudget('Determinizatio
         actions.set(edge.action, targets);
       }
     }
-    for (const [action, targets] of actions) transitions.push({ from, action, to: register(targets) });
+    for (const [action, targets] of actions) {
+      control.ensureTransitions(
+        transitions.length + 1, maxTransitions, `Determinization exceeds the ${maxTransitions}-transition limit`,
+      );
+      transitions.push({ from, action, to: register(targets) });
+    }
   }
-  return quotient({ ...graph, states, transitions }, control, maxStates);
+  return quotient({ ...graph, states, transitions }, control, maxStates, maxTransitions);
 }

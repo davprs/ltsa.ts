@@ -1,14 +1,46 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { release, tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { checkAssertion, checkProgress, checkSafety, compile, minimize, validateWitness as validateCertificate } from '../../dist/index.js';
+import { guidedFixtures } from './fixtures.mjs';
 
 const revision = '67aa3f3c0bb9c287282a81c9fc829ef16abe6918';
 const checksum = 'de593d4a9feeb358033f3be361ab8fc802ddf205b701553bd862da92b6f32c91';
 const mtsaRevision = '12bdb75f3b312573c9aa5a8ec447e72a3185410a';
+const javaImageTag = 'eclipse-temurin:8-jdk';
+const javaImageDigest = 'sha256:40b8d68dd99282f58915876835551df5747893d4e4c9c371f2ba1872807057c3';
+const javaImage = `eclipse-temurin@${javaImageDigest}`;
+const javaRepoDigest = `eclipse-temurin@${javaImageDigest}`;
+const caseTimeoutMs = 120_000;
+const baseline = Object.freeze({
+  classicFiles: 98,
+  classicTargets: 178,
+  mtsaFiles: 5,
+  mtsaTargets: 7,
+  deepOperations: 12,
+  guidedFiles: 21,
+  guidedTargets: 21,
+  comparisons: 218,
+});
+const outcomeNames = [
+  'semantic_match',
+  'expected_unsupported',
+  'expected_extended_resource_limit',
+  'deliberate_semantic_difference',
+  'semantic_mismatch',
+  'unexpected_unsupported',
+  'reference_error',
+  'unclassified_failure',
+];
+const failureOutcomes = new Set([
+  'semantic_mismatch',
+  'unexpected_unsupported',
+  'reference_error',
+  'unclassified_failure',
+]);
 const mtsaCases = [
   ['Alphabet/lts_alphabet.lts', '8eddb85412d29da1b73fcc9e1ce67b82dc3f2c1fc482312e32e88c877b24887e', ['C']],
   ['Alphabet/lts_alphabet_expand.lts', 'c6a2211faeef446607d5aabd40ba1d6013eeaefbd8743384f82bdeee84662459', ['C']],
@@ -16,6 +48,47 @@ const mtsaCases = [
   ['BisimilarFSP/priorityLabels.lts', '06350158285b66fba99c71c69519daffecb77010458ccf0e094bbe75d3a1c4f0', ['C', 'ExpectedC']],
   ['BisimilarFSP/consumerProducer.lts', '982252d62b401eafcdb56e00da0f10db5a8d90ec3fd166ed7d42984a041c05cc', ['C', 'ExpectedC']],
 ];
+
+// Target hashes cover ['ltsa-target-v1', corpus, name, target, operation, sourceSha256].
+// These are the only extended reference-budget waivers. A limit for any other identity is an
+// unclassified failure, and changing one of these sources invalidates rather than moves the waiver.
+const expectedReferenceLimits = [
+  {
+    name: 'chapter11_lts/AbstractPrimes.lts', target: 'APRIMES', operation: 'graph', scope: 'extended',
+    sourceSha256: 'b67a2b93c29fcc5eebdb7f7d29176a916502b28b79b0f611edc764c7132a9101',
+    targetSha256: 'e6012a6cad5041ad088853f40c8fb85a0231323d8594db54f58817b2c281d031',
+  },
+  {
+    name: 'chapter13_lts/readwritepriorimpl.lts', target: 'RWPRIORMON', operation: 'graph', scope: 'extended',
+    sourceSha256: 'b60971c66e2d92cfd94a5c6e417e5e8779844019c3a872680b3a14ab53f557ff',
+    targetSha256: '0713b59108998cc88343700e858b2867f4b8c1b8b1eaacc11b251f358f9fc396',
+  },
+  {
+    name: 'chapter9_lts/GolfClubBounded.lts', target: 'GOLFCLUB', operation: 'graph', scope: 'extended',
+    sourceSha256: '5d9501484e140e70bd748fe0eb76aa321c347b2ee46ca852dcfd51fc2c783579',
+    targetSha256: '227e6e571d3075fc41440184168b60e238c1710b288739b8f246f46d48bdf147',
+  },
+  {
+    name: 'chapter9_lts/GolfClubBounded.lts', target: 'ProgressCheck', operation: 'graph', scope: 'extended',
+    sourceSha256: '5d9501484e140e70bd748fe0eb76aa321c347b2ee46ca852dcfd51fc2c783579',
+    targetSha256: '189aad8b48462ca1048585cfb411fff7857a3fb304676cb867fe94cec348dd3a',
+  },
+];
+
+// No unsupported result is currently predeclared in this census. Future declarations must pin the
+// identity, construct, and exact source range; all other unsupported diagnostics fail closed.
+const expectedUnsupported = [];
+
+// ADR 0002 normatively requires weak bisimulation. The pinned V3.0 minimizer is lossy for this
+// exact source (docs/research/classic-java-ltsa-reference-baseline.md §6.2), so its minimized graph
+// is a declared semantic difference, never a semantic match or an unsupported waiver.
+const deliberateDifferences = [{
+  name: 'chapter13_lts/bufferimpl.lts', target: 'Eqivalent', operation: 'graph',
+  sourceSha256: '0188bc0417d93a593f97a8c380021cbdcaedb8684e7487338012303e8c38dc6e',
+  targetSha256: '53f6eab3e59d86485ac9e1a521e35d6ad9cfcfba049ab46ac7d547373f4d04c0',
+  javaStates: 22, javaTransitions: 130, typeScriptStates: 65, typeScriptTransitions: 144,
+  reason: 'classic Minimise loses weak-branching behavior; TypeScript preserves observation equivalence',
+}];
 const operations = [
   ['chapter3_lts/Twobuff.lts', 'TWOBUF', 'minimize'],
   ['chapter6_lts/DiningPhilosophers.lts', 'DINERS', 'safety'],
@@ -31,6 +104,7 @@ const operations = [
   ['chapter14_lts/SingleLaneBridge_fluent.lts', 'CongestedBridge', 'ltl:REDEXIT'],
 ];
 const referenceDir = dirname(fileURLToPath(import.meta.url));
+const reportPath = resolve(referenceDir, '../../test-results/compatibility/report.json');
 const cached = resolve(process.env.LTSA_REFERENCE_DIR ?? '.cache/classic-ltsa');
 const mtsaCache = resolve('.cache/mtsa-fixtures');
 const useDocker = process.env.LTSA_DOCKER === '1';
@@ -43,12 +117,61 @@ if ([stateLimit, transitionLimit].some(limit => !Number.isSafeInteger(limit) || 
   throw new Error('LTSA reference budgets must be positive integers');
 }
 
+function sha256(value, encoding = 'utf8') {
+  return createHash('sha256').update(value, encoding).digest('hex');
+}
+
+function portable(path) {
+  return path.replaceAll('\\', '/');
+}
+
+function targetIdentity(entry) {
+  return sha256(JSON.stringify([
+    'ltsa-target-v1', entry.corpus, entry.name, entry.target, entry.operation, entry.sourceSha256,
+  ]));
+}
+
+function makeEntry({ path, name, source, sourceSha256, target, operation = 'graph', mtsa = false, corpus, fixture }) {
+  const entry = {
+    path, name, source, sourceSha256, target, operation, mtsa, fixture,
+    corpus: corpus ?? (mtsa ? 'mtsa' : 'classic'),
+  };
+  entry.targetSha256 = targetIdentity(entry);
+  return entry;
+}
+
+function sameFixture(declaration, entry) {
+  return declaration.name === entry.name && declaration.target === entry.target
+    && declaration.operation === entry.operation;
+}
+
+function sameIdentity(declaration, entry) {
+  return sameFixture(declaration, entry) && declaration.sourceSha256 === entry.sourceSha256
+    && declaration.targetSha256 === entry.targetSha256;
+}
+
+function invoke(command, args, options = {}) {
+  return spawnSync(command, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...options });
+}
+
+function processFailure(command, result) {
+  const status = result.error?.code === 'ETIMEDOUT' ? `timed out after ${caseTimeoutMs} ms`
+    : result.error ? result.error.message
+      : `exit status ${result.status}${result.signal ? ` (${result.signal})` : ''}`;
+  const output = [result.stderr, result.stdout].filter(Boolean).map(value => value.toString().trim()).filter(Boolean).join('\n');
+  return `${command} ${status}${output ? `: ${output}` : ''}`;
+}
+
 function run(command, args, options = {}) {
-  const result = spawnSync(command, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...options });
-  if (result.error || result.status !== 0) {
-    throw new Error(`${command} failed: ${result.error?.message ?? result.stderr ?? ''}`);
-  }
+  const result = invoke(command, args, options);
+  if (result.error || result.status !== 0) throw new Error(processFailure(command, result));
   return result.stdout;
+}
+
+function runtimeVersion(command, args) {
+  const result = invoke(command, args);
+  if (result.error || result.status !== 0) throw new Error(processFailure(command, result));
+  return `${result.stdout}${result.stderr}`.trim().replaceAll(/\r?\n/g, ' | ');
 }
 
 function* examples(folder) {
@@ -64,21 +187,44 @@ function matchesFilter(name) {
 }
 
 function mtsaEntries() {
-  return mtsaCases.filter(([name]) => matchesFilter(`MTSA/${name}`)).flatMap(([name, hash, targets]) => {
-    const path = join(mtsaCache, name);
-    let bytes;
-    try { bytes = readFileSync(path); }
-    catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-      bytes = run('curl', ['--fail', '--silent', '--show-error', '--location', '--max-time', '30',
-        `https://raw.githubusercontent.com/tei-lab-univ/MTSA/${mtsaRevision}/maven-root/mtsa/src/test/resources/${name}`], { encoding: 'buffer' });
-      if (createHash('sha256').update(bytes).digest('hex') !== hash) throw new Error(`Unexpected SHA-256 for MTSA/${name}`);
-      mkdirSync(dirname(path), { recursive: true });
-      writeFileSync(path, bytes);
+  return mtsaCases.flatMap(([name, sourceSha256, targets]) => targets.map(target => makeEntry({
+    path: join(mtsaCache, name), name: `MTSA/${name}`, sourceSha256, target, mtsa: true,
+  })));
+}
+
+function guidedEntries(root) {
+  return guidedFixtures.map(fixture => makeEntry({
+    path: join(root, fixture.name, 'model.fsp'), name: `guided/${fixture.name}.fsp`,
+    source: fixture.source, sourceSha256: sha256(fixture.source), target: 'SYS', corpus: 'guided', fixture,
+  }));
+}
+
+function materializeSource(entry) {
+  if (entry.corpus === 'guided') {
+    mkdirSync(dirname(entry.path), { recursive: true });
+    writeFileSync(entry.path, entry.source, 'utf8');
+    for (const [name, contents] of Object.entries(entry.fixture.files ?? {})) {
+      writeFileSync(join(dirname(entry.path), name), contents, 'utf8');
     }
-    if (createHash('sha256').update(bytes).digest('hex') !== hash) throw new Error(`Unexpected SHA-256 for MTSA/${name}`);
-    return targets.map(target => ({ path, name: `MTSA/${name}`, source: bytes.toString('latin1'), target, mtsa: true }));
-  });
+    entry.sourceVerified = true;
+    entry.sourceMaterialized = true;
+    return entry.source;
+  }
+  if (!entry.mtsa) return entry.source;
+  if (entry.source) return entry.source;
+  let bytes;
+  try { bytes = readFileSync(entry.path); }
+  catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    bytes = run('curl', ['--fail', '--silent', '--show-error', '--location', '--max-time', '30',
+      `https://raw.githubusercontent.com/tei-lab-univ/MTSA/${mtsaRevision}/maven-root/mtsa/src/test/resources/${entry.name.slice('MTSA/'.length)}`], { encoding: 'buffer' });
+    mkdirSync(dirname(entry.path), { recursive: true });
+    writeFileSync(entry.path, bytes);
+  }
+  if (sha256(bytes) !== entry.sourceSha256) throw new Error(`Unexpected SHA-256 for ${entry.name}`);
+  entry.source = bytes.toString('latin1');
+  entry.sourceVerified = true;
+  return entry.source;
 }
 
 function graphFromReference(lines) {
@@ -88,9 +234,11 @@ function graphFromReference(lines) {
   if (status === 'limit') return { limit: decode(info) };
   if (status === 'check') return { check: decode(info) };
   if (status !== 'ok') throw new Error(`Unexpected Java output: ${lines[0]}`);
+  const states = Number(count);
+  if (!Number.isSafeInteger(states) || states < 0) throw new Error(`Unexpected Java state count: ${count}`);
   const graph = {
     initial: 0,
-    states: Array.from({ length: Number(count) }, (_, id) => ({ id, kind: id === Number(end) ? 'end' : 'normal' })),
+    states: Array.from({ length: states }, (_, id) => ({ id, kind: id === Number(end) ? 'end' : 'normal' })),
     alphabet: [],
     transitions: [],
   };
@@ -106,6 +254,25 @@ function graphFromReference(lines) {
     graph.transitions.push({ from: Number(a), action: decode(b), to: to < 0 ? graph.errorId : to });
   }
   return graph;
+}
+
+function publicGraph(graph) {
+  // Constraint automata in classic LTSA retain implementation-only alphabet entries.
+  const internal = action => action === '*' || action === '@C' || action.endsWith('.*') || action.endsWith('.@C');
+  const edges = graph.transitions.filter(edge => !internal(edge.action));
+  const reached = new Set([graph.initial]);
+  for (let index = 0; index < reached.size; index++) {
+    const from = [...reached][index];
+    for (const edge of edges) if (edge.from === from) reached.add(edge.to);
+  }
+  const ids = new Map([...reached].sort((a, b) => a - b).map((id, index) => [id, index]));
+  return {
+    initial: ids.get(graph.initial),
+    states: [...ids].map(([old, id]) => ({ id, kind: graph.states[old].kind })),
+    alphabet: graph.alphabet.filter(action => !internal(action)),
+    transitions: edges.filter(edge => reached.has(edge.from) && reached.has(edge.to))
+      .map(edge => ({ from: ids.get(edge.from), action: edge.action, to: ids.get(edge.to) })),
+  };
 }
 
 function compare(left, right) {
@@ -195,8 +362,233 @@ function compareCheck(output, result, operation) {
   }
 }
 
-function* batches(items, size) {
-  for (let index = 0; index < items.length; index += size) yield items.slice(index, index + size);
+function describe(diagnostics = []) {
+  return diagnostics.map(({ code, construct, message, span }) =>
+    `${code ?? 'diagnostic'}${construct ? ` ${construct}` : ''}: ${message} (${span ? `${span.offset}+${span.length}` : 'operation'})`).join('; ');
+}
+
+function graphEvidence(graph) {
+  return {
+    states: graph.states.length,
+    transitions: graph.transitions.length,
+    alphabet: [...graph.alphabet].sort(),
+  };
+}
+
+function referenceEvidence(expected, output) {
+  const evidence = { outputSha256: sha256(output) };
+  if ('error' in expected) return { ...evidence, kind: 'error', message: expected.error };
+  if ('limit' in expected) return { ...evidence, kind: 'limit', message: expected.limit };
+  if ('check' in expected) return { ...evidence, kind: 'check', output: expected.check };
+  return { ...evidence, kind: 'graph', ...graphEvidence(expected) };
+}
+
+function referenceObservation(entry, container, java, invocation) {
+  const mapped = entry.corpus === 'guided' ? `/guided/${entry.fixture.name}/model.fsp`
+    : entry.mtsa ? `/mtsa/${portable(relative(mtsaCache, entry.path))}`
+      : `/ltsa/${portable(relative(cached, entry.path))}`;
+  const requested = `${useDocker ? mapped : entry.path}\t${entry.target}\t${entry.operation}\n`;
+  const containerName = useDocker ? `ltsa-compat-${process.pid}-${invocation}` : undefined;
+  const command = useDocker ? 'docker' : java[0];
+  const args = useDocker
+    ? [...container, '--name', containerName, '-i', javaImage, ...java]
+    : java.slice(1);
+  const started = Date.now();
+  const result = invoke(command, args, { input: requested, timeout: caseTimeoutMs, killSignal: 'SIGKILL' });
+  const processEvidence = {
+    invocation, freshJvm: true, timeoutMs: caseTimeoutMs, durationMs: Date.now() - started,
+    pid: result.pid ?? null, exitStatus: result.status, signal: result.signal,
+  };
+  if (result.error?.code === 'ETIMEDOUT' && containerName) {
+    invoke('docker', ['rm', '--force', containerName], { timeout: 10_000 });
+  }
+  if (result.error || result.status !== 0) {
+    return { process: processEvidence, outcome: 'reference_error', detail: processFailure(command, result) };
+  }
+  try {
+    const blocks = result.stdout.trimEnd().split(/^done\s*$/m)
+      .map(block => block.trim().split('\n')).filter(block => block[0]);
+    if (blocks.length !== 1) throw new Error(`Java returned ${blocks.length} responses for one case`);
+    const expected = graphFromReference(blocks[0]);
+    return { process: processEvidence, expected, evidence: referenceEvidence(expected, result.stdout) };
+  } catch (error) {
+    return { process: processEvidence, outcome: 'reference_error', detail: `Invalid Java reference protocol: ${error.message}` };
+  }
+}
+
+function evaluate(entry, expected, source) {
+  const declaredLimit = expectedReferenceLimits.find(declaration => sameFixture(declaration, entry));
+  if ('limit' in expected) {
+    if (declaredLimit && sameIdentity(declaredLimit, entry)) {
+      return { outcome: 'expected_extended_resource_limit', detail: expected.limit };
+    }
+    return { outcome: 'unclassified_failure', detail: `Unexpected reference limit: ${expected.limit}` };
+  }
+  if (declaredLimit && !sameIdentity(declaredLimit, entry)) {
+    return { outcome: 'unclassified_failure', detail: 'Predeclared extended-limit source or target identity changed' };
+  }
+  const difference = deliberateDifferences.find(declaration => sameFixture(declaration, entry));
+  if (difference && !sameIdentity(difference, entry)) {
+    return { outcome: 'semantic_mismatch', detail: 'Deliberate-difference source or target identity changed' };
+  }
+
+  const result = compile(source, entry.target, entry.fixture?.files ? {
+    autResolver: filename => entry.fixture.files[filename],
+  } : undefined);
+  const typeScript = {
+    diagnostics: result.diagnostics ?? result.composition?.diagnostics ?? [],
+    warnings: result.warnings ?? [],
+  };
+  if (result.lts) Object.assign(typeScript, graphEvidence(result.lts));
+  if (difference) {
+    if (!result.ok || !result.lts || !expected.states) {
+      return { outcome: 'semantic_mismatch', typeScript, detail: `Deliberate-difference observation is unavailable: ${describe(typeScript.diagnostics) || 'no graph'}` };
+    }
+    const countsMatch = expected.states.length === difference.javaStates
+      && expected.transitions.length === difference.javaTransitions
+      && result.lts.states.length === difference.typeScriptStates
+      && result.lts.transitions.length === difference.typeScriptTransitions;
+    return countsMatch
+      ? { outcome: 'deliberate_semantic_difference', typeScript, detail: difference.reason }
+      : {
+        outcome: 'semantic_mismatch', typeScript,
+        detail: `Deliberate-difference graph counts changed (Java ${expected.states.length}/${expected.transitions.length}, TS ${result.lts.states.length}/${result.lts.transitions.length}; pinned ${difference.javaStates}/${difference.javaTransitions}, ${difference.typeScriptStates}/${difference.typeScriptTransitions})`,
+      };
+  }
+
+  if (entry.fixture?.expectedReferenceError) {
+    if (!('error' in expected)) {
+      return { outcome: 'semantic_mismatch', typeScript, detail: 'Java accepted a fixture predeclared to reject compilation' };
+    }
+    if (result.ok) {
+      return { outcome: 'semantic_mismatch', typeScript, detail: 'TypeScript accepted a fixture rejected by Java' };
+    }
+    return {
+      outcome: 'semantic_match', typeScript,
+      detail: 'Java and TypeScript rejected the predeclared invalid fixture',
+    };
+  }
+  if ('error' in expected) {
+    return { outcome: 'reference_error', typeScript, detail: expected.error };
+  }
+
+  if (!result.ok && result.diagnostics?.some(diagnostic => diagnostic.code === 'unsupported-construct')) {
+    const diagnostic = result.diagnostics.length === 1 ? result.diagnostics[0] : undefined;
+    const declaration = diagnostic && expectedUnsupported.find(candidate => sameIdentity(candidate, entry)
+      && candidate.construct === diagnostic.construct
+      && candidate.span?.offset === diagnostic.span?.offset
+      && candidate.span?.length === diagnostic.span?.length);
+    return {
+      outcome: declaration ? 'expected_unsupported' : 'unexpected_unsupported',
+      typeScript, detail: describe(result.diagnostics),
+    };
+  }
+
+  let problem;
+  if (!result.ok) problem = describe(result.diagnostics);
+  else if (!result.lts) problem = `TypeScript produced no composed graph: ${describe(typeScript.diagnostics) || 'composition inconclusive'}`;
+  else if (['safety', 'progress'].includes(entry.operation) || entry.operation.startsWith('ltl:') || entry.operation.startsWith('ltl-unfair:')) {
+    problem = 'check' in expected ? compareCheck(expected.check, result, entry.operation)
+      : 'Java returned a graph for a verification operation';
+  } else if ('check' in expected) problem = 'Java returned a verification result for a graph operation';
+  else if (entry.operation === 'minimize') {
+    const minimized = minimize(result.lts);
+    if (minimized.ok) {
+      Object.assign(typeScript, graphEvidence(minimized.value));
+      problem = compare(expected, minimized.value);
+    } else {
+      typeScript.diagnostics = minimized.diagnostics;
+      problem = describe(minimized.diagnostics);
+    }
+  } else problem = entry.corpus === 'guided'
+    ? compare(publicGraph(expected), publicGraph(result.lts))
+    : compare(expected, result.lts);
+  return problem
+    ? { outcome: 'semantic_mismatch', typeScript, detail: problem }
+    : { outcome: 'semantic_match', typeScript };
+}
+
+function discover(models, guidedRoot) {
+  const classic = models.flatMap(model => {
+    const uncommented = model.source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/g, ' ');
+    const composites = [...new Set(Array.from(uncommented.matchAll(/^\s*(?:(?:property|compose|minimal|deterministic)\s+)*\|\|\s*([A-Z]\w*)\s*(?=\(|=)/gm), match => match[1]))];
+    const process = uncommented.match(/^\s*(?:(?:property|minimal|deterministic)\s+)*([A-Z]\w*)\s*(?=\(|=)/m)?.[1];
+    return (composites.length ? composites : [process ?? basename(model.path, '.lts')])
+      .map(target => makeEntry({ ...model, target }));
+  });
+  const mtsa = mtsaEntries();
+  const deep = operations.map(([name, target, operation]) => {
+    const model = models.find(candidate => candidate.name === name);
+    if (!model) throw new Error(`Missing deep-operation source ${name}`);
+    return makeEntry({ ...model, target, operation });
+  });
+  const guided = guidedEntries(guidedRoot);
+  const entries = [...classic, ...mtsa, ...deep, ...guided];
+  const counts = {
+    classicFiles: models.length,
+    classicTargets: classic.length,
+    mtsaFiles: mtsaCases.length,
+    mtsaTargets: mtsa.length,
+    deepOperations: deep.length,
+    guidedFiles: guided.length,
+    guidedTargets: guided.length,
+    comparisons: entries.length,
+  };
+  for (const [key, expected] of Object.entries(baseline)) {
+    if (counts[key] !== expected) throw new Error(`Compatibility census ${key}: discovered ${counts[key]}, baseline ${expected}`);
+  }
+  if (new Set(entries.map(entry => entry.targetSha256)).size !== entries.length) {
+    throw new Error('Compatibility census contains duplicate source/target/operation identities');
+  }
+  for (const declaration of [...expectedReferenceLimits, ...deliberateDifferences, ...expectedUnsupported]) {
+    if (entries.filter(entry => sameFixture(declaration, entry)).length !== 1) {
+      throw new Error(`Predeclared identity is missing or ambiguous: ${declaration.name}:${declaration.target} (${declaration.operation})`);
+    }
+  }
+  return { classic, mtsa, deep, guided, entries, counts };
+}
+
+function sourceManifest(census) {
+  const classic = census.classic.reduce((files, entry) => {
+    if (!files.has(entry.name)) files.set(entry.name, {
+      name: entry.name, corpus: 'classic', sourceSha256: entry.sourceSha256, sourceVerified: true,
+      targets: [], operations: [],
+    });
+    files.get(entry.name).targets.push({ target: entry.target, targetSha256: entry.targetSha256 });
+    return files;
+  }, new Map());
+  for (const entry of census.deep) {
+    classic.get(entry.name).operations.push({
+      target: entry.target, operation: entry.operation, targetSha256: entry.targetSha256,
+    });
+  }
+  const mtsa = mtsaCases.map(([name, sourceSha256]) => {
+    const entries = census.mtsa.filter(entry => entry.name === `MTSA/${name}`);
+    return {
+      name: `MTSA/${name}`, corpus: 'mtsa', sourceSha256,
+      sourceVerified: entries.some(entry => entry.sourceVerified),
+      targets: entries.map(entry => ({ target: entry.target, targetSha256: entry.targetSha256 })),
+      operations: [],
+    };
+  });
+  const guided = census.guided.map(entry => ({
+    name: entry.name, corpus: 'guided', sourceSha256: entry.sourceSha256, sourceVerified: true,
+    sourceMaterialized: Boolean(entry.sourceMaterialized),
+    relatedFiles: Object.entries(entry.fixture.files ?? {}).map(([name, contents]) => ({
+      name, sha256: sha256(contents),
+    })),
+    expectedReferenceError: Boolean(entry.fixture.expectedReferenceError),
+    targets: [{ target: entry.target, targetSha256: entry.targetSha256 }],
+    operations: [],
+  }));
+  return [...classic.values(), ...mtsa, ...guided];
+}
+
+function writeReport(report) {
+  mkdirSync(dirname(reportPath), { recursive: true });
+  const temporary = `${reportPath}.${process.pid}.tmp`;
+  writeFileSync(temporary, `${JSON.stringify(report, null, 2)}\n`);
+  renameSync(temporary, reportPath);
 }
 
 function main() {
@@ -208,92 +600,141 @@ function main() {
     run('git', ['clone', 'https://github.com/yylonly/LTSA.git', cached]);
     run('git', ['-C', cached, 'checkout', '--detach', revision]);
   }
-  if (createHash('sha256').update(readFileSync(ltsaJar)).digest('hex') !== checksum) {
-    throw new Error(`Unexpected SHA-256 for ${ltsaJar}`);
-  }
-  const classes = mkdtempSync(join(tmpdir(), 'ltsa-reference-'));
+  if (sha256(readFileSync(ltsaJar)) !== checksum) throw new Error(`Unexpected SHA-256 for ${ltsaJar}`);
+
+  const chapterExamples = join(cached, 'Chapter_examples');
+  const models = [...examples(chapterExamples)].sort().map(path => {
+    const source = readFileSync(path, 'latin1');
+    return {
+      path, source, sourceSha256: sha256(source, 'latin1'),
+      name: portable(relative(chapterExamples, path)), corpus: 'classic', mtsa: false,
+    };
+  });
+  const temporary = mkdtempSync(join(tmpdir(), 'ltsa-reference-'));
+  const classes = join(temporary, 'classes');
+  const guidedRoot = join(temporary, 'guided');
   try {
-    const mtsa = mtsaEntries();
-    const container = ['run', '--rm', '--network=none', '--user', `${process.getuid()}:${process.getgid()}`, '-v', `${cached}:/ltsa:ro`, '-v', `${classes}:/classes`, '-v', `${referenceDir}:/bridge:ro`];
-    if (mtsa.length) container.push('-v', `${mtsaCache}:/mtsa:ro`);
+    const census = discover(models, guidedRoot);
+    const entries = census.entries.filter(entry => matchesFilter(entry.name)
+      && (!targetFilter || entry.target === targetFilter));
+    if (!entries.length) throw new Error('No discovered targets match the requested filters');
+    const filtered = Boolean(filter || targetFilter);
+    mkdirSync(classes, { recursive: true });
+    mkdirSync(guidedRoot, { recursive: true });
+
+    const selectedMtsa = entries.some(entry => entry.mtsa);
+    const selectedGuided = entries.some(entry => entry.corpus === 'guided');
+    const container = ['run', '--rm', '--network=none', '--user', `${process.getuid()}:${process.getgid()}`,
+      '-v', `${cached}:/ltsa:ro`, '-v', `${classes}:/classes`, '-v', `${referenceDir}:/bridge:ro`];
+    if (selectedMtsa) container.push('-v', `${mtsaCache}:/mtsa:ro`);
+    if (selectedGuided) container.push('-v', `${guidedRoot}:/guided:ro`);
     const jar = useDocker ? '/ltsa/ltsa.jar' : ltsaJar;
     const javaClasses = useDocker ? '/classes' : classes;
     const bridge = useDocker ? '/bridge/Reference.java' : join(referenceDir, 'Reference.java');
-    if (useDocker) run('docker', [...container, 'eclipse-temurin:8-jdk', 'javac', '-cp', jar, '-d', javaClasses, bridge]);
+    if (useDocker) run('docker', [...container, javaImage, 'javac', '-cp', jar, '-d', javaClasses, bridge]);
     else run('javac', ['-cp', jar, '-d', javaClasses, bridge]);
-    const all = [...examples(join(cached, 'Chapter_examples'))].sort();
-    const cases = all.filter(path => matchesFilter(relative(cached, path)));
-    if (cases.length === 0 && mtsa.length === 0) throw new Error('No examples match the requested filter');
-    const models = cases.map(path => ({ path, source: readFileSync(path, 'latin1') }));
-    let entries = models.flatMap(model => {
-      const uncommented = model.source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/g, ' ');
-      const composites = [...new Set(Array.from(uncommented.matchAll(/^\s*(?:(?:property|compose|minimal|deterministic)\s+)*\|\|\s*([A-Z]\w*)\s*(?=\(|=)/gm), match => match[1]))];
-      const process = uncommented.match(/^\s*(?:(?:property|minimal|deterministic)\s+)*([A-Z]\w*)\s*(?=\(|=)/m)?.[1];
-      const name = relative(join(cached, 'Chapter_examples'), model.path);
-      return (composites.length ? composites : [process ?? basename(model.path, '.lts')]).map(target => ({ ...model, name, target }));
-    });
-    entries.push(...mtsa);
-    for (const [name, target, operation] of operations) {
-      const model = models.find(({ path }) => relative(join(cached, 'Chapter_examples'), path) === name);
-      if (model) entries.push({ ...model, name, target, operation });
+
+    let dockerImage = null;
+    if (useDocker) {
+      const [inspected] = JSON.parse(run('docker', ['image', 'inspect', javaImage]));
+      if (!inspected.RepoDigests?.includes(javaRepoDigest)) {
+        throw new Error(`Docker image RepoDigests does not contain ${javaRepoDigest}`);
+      }
+      dockerImage = {
+        tag: javaImageTag, reference: javaImage, digest: javaImageDigest,
+        id: inspected.Id, repoDigests: inspected.RepoDigests,
+      };
     }
-    if (targetFilter) entries = entries.filter(({ target }) => target === targetFilter);
-    if (!entries.length) throw new Error('No targets match the requested filter');
-    const java = ['java', `-Xmx${heap}`, `-Dltsa.reference.stateLimit=${stateLimit}`, `-Dltsa.reference.transitionLimit=${transitionLimit}`, '-cp', `${jar}:${javaClasses}`, 'lts.Reference'];
-    let passed = 0;
-    let failed = 0;
-    let referenceErrors = 0;
-    let limited = 0;
-    let unsupported = 0;
-    for (const batch of batches(entries, 10)) {
-      const requested = batch.map(({ path, target, operation = 'graph', mtsa }) => {
-        const mapped = mtsa ? `/mtsa/${relative(mtsaCache, path)}` : `/ltsa/${relative(cached, path)}`;
-        return `${useDocker ? mapped : path}\t${target}\t${operation}\n`;
-      }).join('');
-      const options = { input: requested, timeout: 120_000 };
-      const output = useDocker
-        ? run('docker', [...container, '-i', 'eclipse-temurin:8-jdk', ...java], options)
-        : run(java[0], java.slice(1), options);
-      const reference = output.trimEnd().split(/^done\s*$/m).map(block => block.trim().split('\n')).filter(block => block[0]);
-      if (reference.length !== batch.length) throw new Error(`Java returned ${reference.length} responses for ${batch.length} cases`);
-      for (const [index, { name, source, target, operation = 'graph' }] of batch.entries()) {
-        const label = `${name}:${target} (${operation})`;
-        const expected = graphFromReference(reference[index]);
-        if ('limit' in expected) {
-          console.log(`REFERENCE LIMIT ${label} — ${expected.limit}`);
-          limited++;
-          continue;
+    const java = ['java', `-Xmx${heap}`, `-Dltsa.reference.stateLimit=${stateLimit}`,
+      `-Dltsa.reference.transitionLimit=${transitionLimit}`, '-cp', `${jar}:${javaClasses}`, 'lts.Reference'];
+    const javaVersion = useDocker
+      ? runtimeVersion('docker', [...container, javaImage, 'java', '-version'])
+      : runtimeVersion('java', ['-version']);
+    const records = [];
+    for (const [index, entry] of entries.entries()) {
+      const started = Date.now();
+      const declaredLimit = expectedReferenceLimits.find(declaration => sameFixture(declaration, entry));
+      const record = {
+        name: entry.name, corpus: entry.corpus, target: entry.target, operation: entry.operation,
+        scope: declaredLimit?.scope ?? (entry.corpus === 'guided' ? 'release-core' : 'baseline'),
+        sourceSha256: entry.sourceSha256, targetSha256: entry.targetSha256,
+        normalization: entry.corpus === 'guided' ? 'classic-public-graph' : null,
+        outcome: 'unclassified_failure', detail: null,
+      };
+      try {
+        const source = materializeSource(entry);
+        const observation = referenceObservation(entry, container, java, index + 1);
+        record.reference = observation.process;
+        if (observation.evidence) Object.assign(record.reference, observation.evidence);
+        if (observation.outcome) {
+          record.outcome = observation.outcome;
+          record.detail = observation.detail;
+        } else if ('error' in observation.expected && !entry.fixture?.expectedReferenceError) {
+          record.outcome = 'reference_error';
+          record.detail = observation.expected.error;
+        } else {
+          Object.assign(record, evaluate(entry, observation.expected, source));
         }
-        if ('error' in expected) {
-          console.log(`REFERENCE ERROR ${label} — ${expected.error}`);
-          referenceErrors++;
-          continue;
-        }
-        const result = compile(source, target);
-        const describe = diagnostics => diagnostics.map(({ message, span }) => `${message} (${span?.offset ?? 'operation'})`).join('; ');
-        let problem;
-        if (!result.ok && result.diagnostics.length === 1 && result.diagnostics[0].code === 'unsupported-construct') {
-          console.log(`EXPECTED UNSUPPORTED ${label} — ${describe(result.diagnostics)}`);
-          unsupported++;
-          continue;
-        }
-        if (!result.ok) problem = describe(result.diagnostics);
-        else if ('check' in expected) problem = compareCheck(expected.check, result, operation);
-        else if (operation === 'minimize') {
-          const minimized = minimize(result.lts);
-          problem = minimized.ok ? compare(expected, minimized.value) : describe(minimized.diagnostics);
-        } else problem = compare(expected, result.lts);
-        if (problem) {
-          console.error(`FAIL ${label} — ${problem}`);
-          failed++;
-        } else passed++;
+      } catch (error) {
+        record.outcome = 'unclassified_failure';
+        record.detail = error.stack ?? error.message ?? String(error);
+      }
+      record.durationMs = Date.now() - started;
+      records.push(record);
+      if (record.outcome !== 'semantic_match') {
+        console.log(`${record.outcome.toUpperCase()} ${entry.name}:${entry.target} (${entry.operation}) — ${record.detail ?? 'no detail'}`);
       }
     }
-    console.log(`${passed} passed, ${failed} failed, ${unsupported} expected unsupported, ${limited} over budget, ${referenceErrors} reference errors (${entries.length} comparisons)`);
-    if (failed || referenceErrors || limited && process.env.LTSA_STRICT === '1') process.exitCode = 1;
+
+    const outcomes = Object.fromEntries(outcomeNames.map(name => [name, 0]));
+    for (const record of records) {
+      if (!(record.outcome in outcomes)) throw new Error(`Invalid outcome ${record.outcome}`);
+      outcomes[record.outcome]++;
+    }
+    if (records.length !== entries.length || Object.values(outcomes).reduce((sum, count) => sum + count, 0) !== entries.length) {
+      throw new Error('Compatibility entries do not have exactly one classified outcome');
+    }
+    const failures = Object.entries(outcomes).filter(([name]) => failureOutcomes.has(name))
+      .reduce((sum, [, count]) => sum + count, 0);
+    const report = {
+      schema: 'ltsa-compatibility-v1',
+      generatedAt: new Date().toISOString(),
+      ok: failures === 0,
+      strict: true,
+      completeCensus: !filtered,
+      filters: { source: process.argv[2] ?? null, target: targetFilter ?? null },
+      environment: {
+        node: process.version, platform: process.platform, architecture: process.arch, osRelease: release(),
+        oracleMode: useDocker ? 'docker' : 'local-jdk', javaVersion, dockerImage,
+        classicRevision: revision, classicJarSha256: checksum, mtsaRevision,
+        stateLimit, transitionLimit, heap, caseTimeoutMs, freshJvmPerFixture: true,
+      },
+      counts: {
+        discovered: census.counts,
+        selected: entries.length,
+        referenceInvocations: records.filter(record => record.reference?.freshJvm).length,
+        outcomes,
+        failures,
+      },
+      predeclared: {
+        expectedReferenceLimits, expectedUnsupported, deliberateDifferences,
+        expectedReferenceErrors: census.guided.filter(entry => entry.fixture.expectedReferenceError).map(entry => ({
+          name: entry.name, target: entry.target, operation: entry.operation,
+          sourceSha256: entry.sourceSha256, targetSha256: entry.targetSha256,
+        })),
+      },
+      sources: sourceManifest(census),
+      entries: records,
+    };
+    writeReport(report);
+    console.log(`${outcomes.semantic_match} semantic matches, ${outcomes.semantic_mismatch} semantic mismatches, ${outcomes.expected_unsupported} expected unsupported, ${outcomes.unexpected_unsupported} unexpected unsupported, ${outcomes.expected_extended_resource_limit} expected extended limits, ${outcomes.deliberate_semantic_difference} deliberate differences, ${outcomes.reference_error} reference errors, ${outcomes.unclassified_failure} unclassified failures (${entries.length} selected; ${census.counts.comparisons} discovered)`);
+    console.log(`Compatibility report: ${reportPath}`);
+    if (failures) process.exitCode = 1;
   } finally {
-    rmSync(classes, { recursive: true, force: true });
+    rmSync(temporary, { recursive: true, force: true });
   }
 }
 
-main();
+export { baseline, deliberateDifferences, expectedReferenceLimits, guidedEntries };
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

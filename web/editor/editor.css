@@ -1,0 +1,17 @@
+.editor-shell { position: relative; min-height: 340px; height: 100%; overflow: hidden; }
+.editor-host { height: 100%; min-height: 340px; }
+.editor-status { min-height: 28px; padding: 5px 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid var(--line); background: var(--paper-low); color: var(--muted); font: 10px/1.4 var(--mono); }
+.editor-status[data-state="unavailable"] { color: var(--red); }
+.editor-status[data-state="ready"] .status-dot { background: var(--green); }
+.editor-status .status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--amber); }
+.editor-status > span:first-child { display: inline-flex; align-items: center; gap: 6px; }
+.cm-editor .cm-diagnostic { padding: 2px 4px; }
+.cm-editor .cm-lintRange-error { background-image: none; border-bottom: 2px wavy var(--red); }
+.cm-editor .cm-lintRange-warning { background-image: none; border-bottom: 2px wavy var(--amber); }
+.cm-fsp-semantic-keyword { color: var(--teal); font-weight: 700; }
+.cm-fsp-semantic-type, .cm-fsp-semantic-function, .cm-fsp-semantic-namespace { color: var(--teal); }
+.cm-fsp-semantic-variable, .cm-fsp-semantic-parameter, .cm-fsp-semantic-property { color: var(--ink); }
+.cm-fsp-semantic-number, .cm-fsp-semantic-string, .cm-fsp-semantic-constant { color: var(--amber); }
+.cm-fsp-semantic-comment { color: var(--muted); font-style: italic; }
+.cm-fsp-semantic-modifier-declaration { text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 2px; }
+.cm-fsp-semantic-modifier-readonly { font-style: italic; }

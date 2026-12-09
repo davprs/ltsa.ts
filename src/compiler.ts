@@ -8,7 +8,8 @@ import type { Diagnostic } from './diagnostics.js';
 import { determinize, minimize, minimizeProcess } from './transform.js';
 import type { ProgressProperty } from './checks.js';
 import { bindAssertions } from './ltl.js';
-import { DEFAULT_MAX_STATES, WorkBudget } from './resources.js';
+import { DEFAULT_MAX_STATES, DEFAULT_MAX_TRANSITIONS, WorkBudget } from './resources.js';
+import { compileConstraint, mapConstraintExpansion, materializeConstraints, syntheticConstraintAction } from './constraints.js';
 
 const emptyEnv: Environment = new Map();
 const span = (token: Token) => ({ offset: token.offset, length: token.text.length });
@@ -18,12 +19,13 @@ function matches(action: string, prefix: string): boolean {
 }
 
 function changeActions(graph: Lts, change: (action: string) => readonly string[]): Lts {
-  return {
+  const changed: Lts = {
     ...graph,
     alphabet: [...new Set(graph.alphabet.flatMap(change))].filter(action => action !== TAU).sort(),
     transitions: graph.transitions.flatMap(edge => edge.action === TAU ? [edge]
       : change(edge.action).map(action => ({ ...edge, action }))),
   };
+  return mapConstraintExpansion(changed, change, graph);
 }
 
 type Destination =
@@ -41,6 +43,7 @@ export class Compiler {
   private readonly expressions: Expressions;
   private readonly instances = new Map<string, readonly Lts[]>();
   private readonly compiling = new Set<string>();
+  private prepared = false;
   private maxStates: number;
 
   constructor(
@@ -48,15 +51,34 @@ export class Compiler {
     private readonly control = new WorkBudget('Compilation'),
     private readonly componentMaxStates = DEFAULT_MAX_STATES,
     private readonly compositionMaxStates = DEFAULT_MAX_STATES,
+    private readonly maxTransitions = DEFAULT_MAX_TRANSITIONS,
   ) {
     this.maxStates = componentMaxStates;
     this.expressions = new Expressions(program);
   }
 
+  private boundTransitions<T extends Lts>(graph: T, marker: Token, description = 'Process'): T {
+    this.control.ensureTransitions(
+      graph.transitions.length, this.maxTransitions,
+      `${description} exceeds the ${this.maxTransitions}-transition limit`, span(marker),
+    );
+    return graph;
+  }
+
   components(target: string): readonly Lts[] {
     this.maxStates = this.componentMaxStates;
     this.control.checkCancellation();
+    this.prepareExternals();
     return this.instance(this.program.definitions.get(target)!);
+  }
+
+  private prepareExternals(): void {
+    if (this.prepared) return;
+    this.prepared = true;
+    // Classic LTSA loads every AUT file and compiles every constraint, even when unused by the target.
+    for (const definition of this.program.definitions.values()) {
+      if (definition.kind === 'process' && (definition.import || definition.constraint)) this.instance(definition);
+    }
   }
 
   compose(target: string, graphs: readonly Lts[]): Lts {
@@ -122,6 +144,7 @@ export class Compiler {
           graphs = [this.applyFlags(graph, definition)];
         }
       }
+      graphs = graphs.map(graph => this.boundTransitions(graph, name, `Component '${instanceName}'`));
       this.instances.set(key, graphs);
       return graphs;
     } finally {
@@ -136,6 +159,23 @@ export class Compiler {
   }
 
   private sequential(definition: Extract<Definition, { kind: 'process' }>, name: string, params: Environment): Lts {
+    if (definition.import) {
+      const imported = definition.import.graph;
+      if (!imported) throw new FspError(`AUT import '${definition.name.text}' requires an explicit resolver`, definition.import.filename);
+      this.control.ensureStates(
+        imported.states.length, this.maxStates,
+        `Imported component '${name}' exceeds the ${this.maxStates}-state limit`, span(definition.name),
+      );
+      return {
+        ...imported, name,
+        states: imported.states.map(state => ({ ...state })),
+        transitions: imported.transitions.map(edge => ({ ...edge })),
+        alphabet: [...imported.alphabet],
+      };
+    }
+    if (definition.constraint) {
+      return compileConstraint(this.program, definition, params, this.control, this.maxStates, this.maxTransitions);
+    }
     const { expressions } = this;
     const explicit = new Map<string, { expression: StateExpr; env: Environment; accepting?: string }>();
     const alphabet = new Set<string>();
@@ -243,6 +283,9 @@ export class Compiler {
     const initial = resolved(definition.name.text, definition.name);
     if (initial.kind === 'error') {
       states.push({ id: 0, kind: 'normal' });
+      this.control.ensureTransitions(
+        1, this.maxTransitions, `Process exceeds the ${this.maxTransitions}-transition limit`, span(definition.name),
+      );
       transitions.push({ from: 0, action: TAU, to: register(error) });
     } else register(initial);
     // An LTSA alphabet includes actions from declared states even when they are unreachable.
@@ -253,6 +296,10 @@ export class Compiler {
       const add = (action: string, next: Destination) => {
         this.control.step(span(definition.name));
         if (action !== TAU) alphabet.add(action);
+        this.control.ensureTransitions(
+          transitions.length + 1, this.maxTransitions,
+          `Process exceeds the ${this.maxTransitions}-transition limit`, span(definition.name),
+        );
         transitions.push({ from, action, to: register(next) });
       };
       if (state.kind === 'sequence') {
@@ -325,9 +372,11 @@ export class Compiler {
   private applyFlags(graph: Lts, definition: Definition): Lts {
     const compound = definition.kind === 'composite';
     if (definition.flags.has('deterministic') || compound && definition.flags.has('property')) {
-      graph = determinize(graph, this.control, this.maxStates);
+      graph = determinize(graph, this.control, this.maxStates, this.maxTransitions);
     } else if (definition.flags.has('minimal')) {
-      graph = compound ? minimize(graph, this.control, this.maxStates) : minimizeProcess(graph, this.control, this.maxStates);
+      graph = compound
+        ? minimize(graph, this.control, this.maxStates, this.maxTransitions)
+        : minimizeProcess(graph, this.control, this.maxStates, this.maxTransitions);
     }
     if (definition.flags.has('property')) {
       const transitions = [...graph.transitions];
@@ -343,6 +392,10 @@ export class Compiler {
             error = states.length;
             states.push({ id: error, kind: 'error' });
           }
+          this.control.ensureTransitions(
+            transitions.length + 1, this.maxTransitions,
+            `Property process exceeds the ${this.maxTransitions}-transition limit`, span(definition.name),
+          );
           transitions.push({ from, action, to: error });
         }
       }
@@ -391,7 +444,8 @@ export class Compiler {
     return graphs;
   }
 
-  private product(name: string, graphs: readonly Lts[], marker: Token, priority?: { labels: readonly string[]; high: boolean }): Lts {
+  private product(name: string, components: readonly Lts[], marker: Token, priority?: { labels: readonly string[]; high: boolean }): Lts {
+    const graphs = materializeConstraints(components);
     const states: State[] = [];
     const transitions: Transition[] = [];
     const tuples: number[][] = [];
@@ -408,6 +462,8 @@ export class Compiler {
     const participants = new Map<string, number[]>();
     for (const [index, graph] of graphs.entries()) {
       for (const action of graph.alphabet) {
+        // Constraint implementation labels (including prefixed wildcards) never synchronize or escape.
+        if (syntheticConstraintAction(action)) continue;
         const members = participants.get(action) ?? [];
         members.push(index);
         participants.set(action, members);
@@ -420,6 +476,10 @@ export class Compiler {
       terminates[index] || graph.alphabet.every(action => terminatingAlphabet.has(action)));
     const add = (from: number, action: string, to: number) => {
       this.control.step(span(marker));
+      this.control.ensureTransitions(
+        transitions.length + 1, this.maxTransitions,
+        `Composition exceeds the ${this.maxTransitions}-transition limit`, span(marker),
+      );
       transitions.push({ from, action, to });
     };
     const register = (tuple: number[]): number => {
@@ -441,10 +501,26 @@ export class Compiler {
       if (states[from].kind === 'error') continue;
       const active = tuple.map((state, index) => edges[index][state]);
       const candidates = new Set(active.flatMap(actions => [...actions.keys()]));
-      const enabled = [...candidates].filter(action => action === TAU || participants.get(action)!.every(index => active[index].has(action)));
+      const enabled = [...candidates].filter(action => !syntheticConstraintAction(action)
+        && (action === TAU || participants.get(action)!.every(index => active[index].has(action))));
       const isHigh = (action: string) => action.startsWith('@') || (action === TAU ? !priority?.high :
         priority!.labels.some(label => matches(action, label)) === priority!.high);
       const chosen = priority && enabled.some(action => !action.startsWith('@') && isHigh(action)) ? enabled.filter(isHigh) : enabled;
+      const synchronized = (action: string): number[][] => {
+        let result = [tuple];
+        for (const index of participants.get(action)!) {
+          const next: number[][] = [];
+          for (const base of result) {
+            for (const to of active[index].get(action)!) {
+              const successor = [...base];
+              successor[index] = to;
+              next.push(successor);
+            }
+          }
+          result = next;
+        }
+        return result;
+      };
       if (chosen.length && states[from].kind === 'end') states[from] = { id: from, kind: 'normal' };
       for (const action of chosen) {
         if (action === TAU) {
@@ -455,22 +531,9 @@ export class Compiler {
               add(from, action, register(next));
             }
           }
-        } else {
-          const members = participants.get(action)!;
-          const next = [...tuple];
-          const combine = (offset: number) => {
-            if (offset === members.length) {
-              add(from, action, register([...next]));
-              return;
-            }
-            const index = members[offset];
-            for (const to of active[index].get(action)!) {
-              next[index] = to;
-              combine(offset + 1);
-            }
-          };
-          combine(0);
+          continue;
         }
+        for (const next of synchronized(action)) add(from, action, register(next));
       }
     }
     const end = states.find(state => state.kind === 'end')?.id;

@@ -1,0 +1,285 @@
+name: Verify and publish LTSA.ts
+
+on:
+  push:
+    branches: [main, feature/complete-web-release]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      pages_artifact_sha256:
+        description: Human-reviewed SHA-256 of dist-pages/index.html from this commit
+        required: true
+        type: string
+      standalone_artifact_sha256:
+        description: Human-reviewed SHA-256 of dist-standalone/index.html from this commit
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-production
+  cancel-in-progress: false
+
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run check:web
+
+  package:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npx puppeteer browsers install chrome-headless-shell
+      - run: npm run test:package
+
+  compatibility:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: LTSA_DOCKER=1 npm run test:compat
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compatibility-evidence
+          path: test-results/compatibility/
+          if-no-files-found: warn
+
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx puppeteer browsers install chrome-headless-shell
+      - run: npm run test:web
+      - run: npm run test:production
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-acceptance
+          path: test-results/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tested-pages-artifact
+          path: dist-pages/
+          include-hidden-files: true
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: standalone-offline-html
+          path: dist-standalone/index.html
+          if-no-files-found: error
+
+  current-stable-chrome:
+    needs: browser
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - id: versions
+        name: Install and compare pinned and current-stable Chrome
+        shell: bash
+        run: |
+          set -euo pipefail
+          pinned_install="$(npx puppeteer browsers install chrome-headless-shell --format '{{buildId}} {{path}}' | tail -n 1)"
+          stable_install="$(npx puppeteer browsers install chrome@stable --format '{{buildId}} {{path}}' | tail -n 1)"
+          [[ "$pinned_install" == *" "* && "$stable_install" == *" "* ]]
+          pinned_version="${pinned_install%% *}"
+          pinned_path="${pinned_install#* }"
+          stable_version="${stable_install%% *}"
+          stable_path="${stable_install#* }"
+          [[ "$pinned_version" =~ ^[0-9]+(\.[0-9]+){3}$ ]]
+          [[ "$stable_version" =~ ^[0-9]+(\.[0-9]+){3}$ ]]
+          test -x "$pinned_path"
+          test -x "$stable_path"
+
+          pinned_reported="$("$pinned_path" --version)"
+          stable_reported="$("$stable_path" --version)"
+          [[ "$pinned_reported" =~ ([0-9]+\.){3}[0-9]+ ]]
+          [[ "${BASH_REMATCH[0]}" == "$pinned_version" ]]
+          [[ "$stable_reported" =~ ([0-9]+\.){3}[0-9]+ ]]
+          [[ "${BASH_REMATCH[0]}" == "$stable_version" ]]
+
+          run_smoke=false
+          if [[ "$stable_version" != "$pinned_version" ]]; then run_smoke=true; fi
+          {
+            echo "pinned_version=$pinned_version"
+            echo "stable_version=$stable_version"
+            echo "stable_path=$stable_path"
+            echo "run_smoke=$run_smoke"
+          } >> "$GITHUB_OUTPUT"
+
+          PINNED_BUILD="$pinned_version" \
+          PINNED_PATH="$pinned_path" \
+          PINNED_REPORTED="$pinned_reported" \
+          STABLE_BUILD="$stable_version" \
+          STABLE_PATH="$stable_path" \
+          STABLE_REPORTED="$stable_reported" \
+          SMOKE_REQUIRED="$run_smoke" \
+          node --input-type=module <<'NODE'
+          import { mkdirSync, writeFileSync } from 'node:fs';
+          const report = {
+            comparison: 'Puppeteer-resolved build IDs verified against each installed executable --version',
+            pinnedChromeHeadlessShell: {
+              buildId: process.env.PINNED_BUILD,
+              executablePath: process.env.PINNED_PATH,
+              reportedVersion: process.env.PINNED_REPORTED,
+            },
+            currentStableChrome: {
+              buildId: process.env.STABLE_BUILD,
+              executablePath: process.env.STABLE_PATH,
+              reportedVersion: process.env.STABLE_REPORTED,
+            },
+            versionsDiffer: process.env.PINNED_BUILD !== process.env.STABLE_BUILD,
+            smokeRequired: process.env.SMOKE_REQUIRED === 'true',
+          };
+          mkdirSync('test-results/current-stable', { recursive: true });
+          writeFileSync('test-results/current-stable/version-comparison.json', `${JSON.stringify(report, null, 2)}\n`);
+          NODE
+
+      # Artifact downloads and browser installation are setup, never part of a
+      # measured browser operation. The smoke itself performs no build.
+      - if: steps.versions.outputs.run_smoke == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: tested-pages-artifact
+          path: dist-pages
+      - if: steps.versions.outputs.run_smoke == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: standalone-offline-html
+          path: dist-standalone
+      - if: steps.versions.outputs.run_smoke == 'true'
+        name: Run current-stable critical journeys on the tested artifacts
+        env:
+          LTSA_STABLE_CHROME_PATH: ${{ steps.versions.outputs.stable_path }}
+          LTSA_STABLE_CHROME_VERSION: ${{ steps.versions.outputs.stable_version }}
+          LTSA_PINNED_CHROME_VERSION: ${{ steps.versions.outputs.pinned_version }}
+        run: node --test test/browser/current-stable.mjs
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: current-stable-acceptance
+          path: test-results/current-stable/
+          if-no-files-found: error
+
+  deploy:
+    # Push and pull-request CI can never publish. A human dispatches only after
+    # completing both ADR 0008 reviews for these exact immutable artifact hashes.
+    if: github.event_name == 'workflow_dispatch'
+    needs: [engine, package, compatibility, browser, current-stable-chrome]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      # Deploy the byte-for-byte directory that passed production acceptance. Rebuilding here
+      # would break the immutable release-candidate boundary established by the browser job.
+      - uses: actions/download-artifact@v4
+        with:
+          name: tested-pages-artifact
+          path: dist-pages
+      - uses: actions/download-artifact@v4
+        with:
+          name: standalone-offline-html
+          path: dist-standalone
+      - name: Bind deployment to the human-reviewed artifact hashes
+        env:
+          EXPECTED_PAGES: ${{ inputs.pages_artifact_sha256 }}
+          EXPECTED_STANDALONE: ${{ inputs.standalone_artifact_sha256 }}
+        run: |
+          EXPECTED_PAGES="$EXPECTED_PAGES" EXPECTED_STANDALONE="$EXPECTED_STANDALONE" node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { createHash } from 'node:crypto';
+          import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+          const identity = file => {
+            const bytes = readFileSync(file);
+            return { file, bytes: bytes.byteLength, sha256: createHash('sha256').update(bytes).digest('hex') };
+          };
+          const pages = identity('dist-pages/index.html');
+          const standalone = identity('dist-standalone/index.html');
+          for (const expected of [process.env.EXPECTED_PAGES, process.env.EXPECTED_STANDALONE]) {
+            assert.match(expected ?? '', /^[0-9a-f]{64}$/, 'deployment inputs must be lowercase SHA-256 hashes');
+          }
+          assert.equal(pages.sha256, process.env.EXPECTED_PAGES, 'the tested Pages artifact is not the human-reviewed input');
+          assert.equal(standalone.sha256, process.env.EXPECTED_STANDALONE, 'the tested standalone artifact is not the human-reviewed input');
+          mkdirSync('test-results', { recursive: true });
+          writeFileSync('test-results/deployment-artifact-identity.json', `${JSON.stringify({
+            commit: process.env.GITHUB_SHA,
+            reviewedInputBinding: 'manual workflow_dispatch inputs; both ADR 0008 human reviews are prerequisites',
+            pages,
+            standalone,
+          }, null, 2)}\n`);
+          NODE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deployment-artifact-identity
+          path: test-results/deployment-artifact-identity.json
+          if-no-files-found: error
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist-pages
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+  deployed-smoke:
+    if: github.event_name == 'workflow_dispatch'
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: tested-pages-artifact
+          path: dist-pages
+      - run: npx puppeteer browsers install chrome-headless-shell
+      # Compare every public response byte with the tested artifact, then exercise the site.
+      - run: DEPLOYED_URL=https://davprs.github.io/ltsa.ts/ npm run test:deployed
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deployed-acceptance
+          path: test-results/deployed-smoke/
+          if-no-files-found: error

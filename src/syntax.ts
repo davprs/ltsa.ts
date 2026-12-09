@@ -1,4 +1,5 @@
 import type { WorkBudget } from './resources.js';
+import type { Lts } from './graph.js';
 
 export interface Token {
   readonly text: string;
@@ -140,17 +141,63 @@ export type CompositeExpr =
   | { kind: 'group'; children: readonly CompositeExpr[]; prefix?: Label; access?: Label; relabel?: readonly Relabel[] }
   | ({ kind: 'call'; prefix?: Label; access?: Label; relabel?: readonly Relabel[] } & Call);
 
+export interface DefinitionParameter {
+  readonly name: Token;
+  readonly value: Expr;
+}
+
 interface DefinitionBase extends AlphabetModifiers {
   readonly name: Token;
-  readonly parameters: readonly { readonly name: Token; readonly value: Expr }[];
+  readonly parameters: readonly DefinitionParameter[];
   readonly flags: ReadonlySet<string>;
 }
+
+export interface ConstraintBody {
+  readonly formula: FormulaExpr;
+  readonly alphabet?: Label;
+}
+
+export interface ConstraintDefinition extends DefinitionBase {
+  readonly kind: 'process';
+  readonly states: readonly [];
+  readonly constraint: ConstraintBody;
+  readonly import?: never;
+}
+
+export interface ImportDefinition extends DefinitionBase {
+  readonly kind: 'process';
+  readonly states: readonly [];
+  readonly import: { readonly filename: Token; readonly graph?: Lts };
+  readonly constraint?: never;
+}
+
 export type Definition =
-  | (DefinitionBase & { kind: 'process'; states: readonly StateDef[] })
+  | (DefinitionBase & { kind: 'process'; states: readonly StateDef[]; constraint?: never; import?: never })
+  | ConstraintDefinition
+  | ImportDefinition
   | (DefinitionBase & {
     kind: 'composite'; body: CompositeExpr;
     priority?: { readonly high: boolean; readonly labels: Label };
   });
+
+export interface MenuDefinition {
+  readonly name: Token;
+  readonly actions: Label;
+}
+
+export interface AnimationPart {
+  readonly name: Token;
+  readonly relabel?: readonly Relabel[];
+}
+
+export interface AnimationDefinition {
+  readonly name: Token;
+  readonly scene: Token;
+  readonly target?: Token;
+  readonly parts: readonly AnimationPart[];
+  readonly actions?: readonly Relabel[];
+  readonly controls?: readonly Relabel[];
+}
 
 export interface ProgressDeclaration {
   readonly name: Token;
@@ -160,7 +207,7 @@ export interface ProgressDeclaration {
 }
 
 export type FormulaExpr =
-  | { kind: 'atom'; name: Token; indices: readonly Domain[]; action?: Label }
+  | { kind: 'atom'; name: Token; indices: readonly Domain[]; action?: Label; rigid?: Expr; arguments?: readonly Expr[] }
   | { kind: 'unary'; operation: '!' | '[]' | '<>' | 'X'; body: FormulaExpr }
   | { kind: 'binary'; operation: string; left: FormulaExpr; right: FormulaExpr }
   | { kind: 'quantifier'; every: boolean; domains: readonly Domain[]; body: FormulaExpr };
@@ -181,7 +228,12 @@ type TopLevelDeclarationBody =
   | { readonly kind: 'progress'; readonly value: ProgressDeclaration }
   | { readonly kind: 'fluent'; readonly value: FluentDeclaration }
   | { readonly kind: 'assertion'; readonly name: Token; readonly value: FormulaExpr; readonly alphabet?: Label }
-  | { readonly kind: 'unsupported'; readonly construct: string; readonly token: Token; readonly name: Token };
+  // The editor's legacy discriminator is retained so its read-only exhaustive walkers remain
+  // source-compatible. These declarations are fully supported by strict compilation.
+  | { readonly kind: 'unsupported'; readonly construct: 'menu'; readonly token: Token; readonly name: Token; readonly value: MenuDefinition }
+  | { readonly kind: 'unsupported'; readonly construct: 'animation'; readonly token: Token; readonly name: Token; readonly value: AnimationDefinition }
+  | { readonly kind: 'unsupported'; readonly construct: 'constraint'; readonly token: Token; readonly name: Token; readonly value: ConstraintDefinition }
+  | { readonly kind: 'unsupported'; readonly construct: 'import'; readonly token: Token; readonly name: Token; readonly value: ImportDefinition };
 
 export type TopLevelDeclaration = { readonly start: Token; readonly end: Token } & TopLevelDeclarationBody;
 type PendingTopLevelDeclaration = { readonly start: Token } & TopLevelDeclarationBody;
@@ -194,7 +246,10 @@ export interface Program {
   readonly progress: Map<string, ProgressDeclaration>;
   readonly fluents: Map<string, FluentDeclaration>;
   readonly assertions: Map<string, FormulaExpr>;
-  /** Source-ordered declarations, including duplicates and deferred constructs for editor analysis. */
+  readonly constraints?: Map<string, ConstraintDefinition>;
+  readonly imports?: Map<string, ImportDefinition>;
+  readonly menus?: Map<string, MenuDefinition | AnimationDefinition>;
+  /** Source-ordered declarations, including duplicates and UI declarations for editor analysis. */
   readonly declarations: readonly TopLevelDeclaration[];
 }
 
@@ -231,10 +286,9 @@ export function parse(source: string, control?: WorkBudget): Program {
 class Parser {
   private cursor = 0;
   private readonly lineStarts?: readonly boolean[];
-  private readonly deferred: { construct: string; token: Token }[] = [];
   private readonly model: Program = {
     constants: new Map(), ranges: new Map(), sets: new Map(), definitions: new Map(), progress: new Map(),
-    fluents: new Map(), assertions: new Map(), declarations: [],
+    fluents: new Map(), assertions: new Map(), constraints: new Map(), imports: new Map(), menus: new Map(), declarations: [],
   };
 
   constructor(
@@ -304,14 +358,6 @@ class Parser {
       map.set(name.text, value);
     }
     (this.model.declarations as TopLevelDeclaration[]).push({ ...declaration, end: this.tokens[this.cursor - 1] });
-  }
-
-  private defer(construct: string, token: Token): void {
-    const previous = this.tokens[this.cursor - 1];
-    const end = previous.offset + previous.text.length;
-    const malformed = this.problems?.some(problem => problem instanceof LexError
-      && problem.token.offset >= token.offset && problem.token.offset <= end);
-    if (!malformed) this.deferred.push({ construct, token });
   }
 
   private startsDeclaration(index: number): boolean {
@@ -396,23 +442,23 @@ class Parser {
             this.cursor++;
             const name = this.name();
             this.expect('=');
-            this.label();
-            this.defer('menu', declaration);
-            (this.model.declarations as TopLevelDeclaration[]).push({ start: declaration, end: this.tokens[this.cursor - 1], kind: 'unsupported', construct: 'menu', token: declaration, name });
+            const value: MenuDefinition = { name, actions: this.label() };
+            this.store(this.model.menus!, name, value, { start: declaration, kind: 'unsupported', construct: 'menu', token: declaration, name, value });
             break;
           }
           case 'animation': {
             this.cursor++;
-            const name = this.animation();
-            this.defer('animation', declaration);
-            (this.model.declarations as TopLevelDeclaration[]).push({ start: declaration, end: this.tokens[this.cursor - 1], kind: 'unsupported', construct: 'animation', token: declaration, name });
+            const value = this.animation();
+            const { name } = value;
+            this.store(this.model.menus!, name, value, { start: declaration, kind: 'unsupported', construct: 'animation', token: declaration, name, value });
             break;
           }
           case 'constraint': {
             this.cursor++;
-            const name = this.constraint();
-            this.defer('constraint', declaration);
-            (this.model.declarations as TopLevelDeclaration[]).push({ start: declaration, end: this.tokens[this.cursor - 1], kind: 'unsupported', construct: 'constraint', token: declaration, name });
+            const value = this.constraint();
+            const { name } = value;
+            this.store(this.model.definitions, name, value, { start: declaration, kind: 'unsupported', construct: 'constraint', token: declaration, name, value });
+            if (this.model.definitions.get(name.text) === value) this.model.constraints!.set(name.text, value);
             break;
           }
           case 'import': {
@@ -420,9 +466,12 @@ class Parser {
             const name = this.name();
             this.expect('=');
             if (this.current.kind !== 'string') throw new FspError('Expected a quoted AUT filename', this.current);
-            this.cursor++;
-            this.defer('import', declaration);
-            (this.model.declarations as TopLevelDeclaration[]).push({ start: declaration, end: this.tokens[this.cursor - 1], kind: 'unsupported', construct: 'import', token: declaration, name });
+            const filename = this.tokens[this.cursor++];
+            const value: ImportDefinition = {
+              kind: 'process', name, parameters: [], flags: new Set(), states: [], import: { filename },
+            };
+            this.store(this.model.definitions, name, value, { start: declaration, kind: 'unsupported', construct: 'import', token: declaration, name, value });
+            if (this.model.definitions.get(name.text) === value) this.model.imports!.set(name.text, value);
             break;
           }
           case 'fluent': {
@@ -455,102 +504,97 @@ class Parser {
         this.recover(start);
       }
     }
-    for (const deferred of this.deferred) {
-      const error = new UnsupportedConstructError(deferred.construct, deferred.token);
-      if (!this.problems) throw error;
-      this.problems.push(error);
-    }
     return this.model;
   }
 
-  private animation(): Token {
+  private animation(): AnimationDefinition {
     const name = this.name();
     this.expect('=');
     if (this.current.kind !== 'string') throw new FspError('Expected a quoted animation filename', this.current);
-    this.cursor++;
-    if (this.take('target')) this.name();
+    const scene = this.tokens[this.cursor++];
+    const target = this.take('target') ? this.name() : undefined;
+    const parts: AnimationPart[] = [];
     if (this.take('compose')) {
       this.expect('{');
-      this.animationPart();
-      while (this.take('||')) this.animationPart();
+      parts.push(this.animationPart());
+      while (this.take('||')) parts.push(this.animationPart());
       this.expect('}');
     }
-    if (this.take('actions')) this.relabels();
-    if (this.take('controls')) this.relabels();
-    return name;
+    const actions = this.take('actions') ? this.relabels() : undefined;
+    const controls = this.take('controls') ? this.relabels() : undefined;
+    return { name, scene, target, parts, actions, controls };
   }
 
-  private animationPart() {
-    this.name();
-    if (this.take('/')) this.relabels();
-  }
-
-  private constraint(): Token {
+  private animationPart(): AnimationPart {
     const name = this.name();
-    if (this.take('(')) {
-      this.list(() => {
-        const name = this.name();
-        this.expect('=');
-        this.expression();
-      });
-      this.expect(')');
-    }
-    this.expect('=');
-    this.constraintUnary();
-    if (this.take('+')) this.labelSet();
-    return name;
+    return { name, relabel: this.take('/') ? this.relabels() : undefined };
   }
 
-  private constraintUnary() {
+  private constraint(): ConstraintDefinition {
+    const name = this.name();
+    const parameters = this.take('(') ? this.list<DefinitionParameter>(() => {
+      const name = this.name();
+      this.expect('=');
+      return { name, value: this.expression() };
+    }) : [];
+    if (parameters.length) this.expect(')');
+    this.expect('=');
+    const formula = this.constraintUnary();
+    const alphabet = this.take('+') ? [this.labelSet()] : undefined;
+    return {
+      kind: 'process', name, parameters, flags: new Set(), states: [], constraint: { formula, alphabet },
+    };
+  }
+
+  private constraintUnary(): FormulaExpr {
     const token = this.current;
     if (['!', 'X', '<>', '[]'].includes(token.text)) {
       this.cursor++;
-      this.constraintUnary();
-      return;
+      return { kind: 'unary', operation: token.text as '!' | 'X' | '<>' | '[]', body: this.constraintUnary() };
     }
     if (token.text === 'forall' || token.text === 'exists') {
       this.cursor++;
-      if (!this.domains().length) throw new FspError('Expected at least one quantifier range', this.current);
-      this.constraintUnary();
-      return;
+      const domains = this.domains();
+      if (!domains.length) throw new FspError('Expected at least one quantifier range', this.current);
+      return { kind: 'quantifier', every: token.text === 'forall', domains, body: this.constraintUnary() };
     }
     if (this.take('(')) {
-      this.constraintOr();
+      const formula = this.constraintOr();
       this.expect(')');
-      return;
+      return formula;
     }
     if (this.take('rigid')) {
-      this.expression();
-      return;
+      return { kind: 'atom', name: token, indices: [], rigid: this.expression() };
     }
     if (upper(token)) {
       this.cursor++;
-      this.domains();
-      if (this.take('(')) {
-        this.list(() => this.expression());
-        this.expect(')');
-      }
-      return;
+      const indices = this.domains();
+      const args = this.take('(') ? this.list(() => this.expression()) : undefined;
+      if (args) this.expect(')');
+      return { kind: 'atom', name: token, indices, arguments: args };
     }
-    this.label();
+    return { kind: 'atom', name: token, indices: [], action: this.label() };
   }
 
-  private constraintAnd() {
-    this.constraintUnary();
-    while (this.take('&&')) this.constraintUnary();
+  private constraintAnd(): FormulaExpr {
+    let left = this.constraintUnary();
+    while (this.take('&&')) left = { kind: 'binary', operation: '&&', left, right: this.constraintUnary() };
+    return left;
   }
 
-  private constraintBinary() {
-    this.constraintAnd();
+  private constraintBinary(): FormulaExpr {
+    const left = this.constraintAnd();
     if (['U', 'W', '->', '<->'].includes(this.current.text)) {
-      this.cursor++;
-      this.constraintAnd();
+      const operation = this.tokens[this.cursor++].text;
+      return { kind: 'binary', operation, left, right: this.constraintAnd() };
     }
+    return left;
   }
 
-  private constraintOr() {
-    this.constraintBinary();
-    while (this.take('||')) this.constraintBinary();
+  private constraintOr(): FormulaExpr {
+    let left = this.constraintBinary();
+    while (this.take('||')) left = { kind: 'binary', operation: '||', left, right: this.constraintBinary() };
+    return left;
   }
 
   private assertion(start: Token) {

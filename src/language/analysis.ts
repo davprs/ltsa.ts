@@ -103,6 +103,8 @@ export interface ReadySourceAnalysis {
   readonly positions: SourcePositions;
   readonly tokens: readonly Token[];
   readonly program: Program;
+  /** False when recovering parsing had a lexical or syntax error; semantic errors do not clear this flag. */
+  readonly syntaxValid: boolean;
   readonly symbols: readonly SemanticSymbol[];
   readonly topLevelSymbols: readonly SemanticSymbol[];
   readonly occurrences: ReadonlyMap<string, readonly Occurrence[]>;
@@ -295,7 +297,6 @@ class Binder {
   analyze(): void {
     for (const declaration of this.program.declarations) this.declareTopLevel(declaration);
     for (const declaration of this.program.declarations) {
-      if (declaration.kind === 'unsupported') continue;
       const symbol = this.entrySymbols.get(declaration);
       if (symbol) {
         const start = declaration.start.offset;
@@ -354,11 +355,15 @@ class Binder {
       assertion: 'A named linear-time temporal assertion; editing does not run the check.',
       parameter: 'A process or composition parameter with a static default value.',
       variable: 'A lexically scoped domain or quantifier variable.',
+      menu: 'A named set of animation-menu actions.',
+      animation: 'Animation scene metadata and explicit action/control mappings.',
+      constraint: 'A safety property compiled into a monitor process.',
+      import: 'An AUT process resolved only through an explicit host-supplied resolver.',
     };
     return documentation[kind];
   }
 
-  private topLevelSignature(declaration: Exclude<TopLevelDeclaration, { kind: 'unsupported' }>): { name: Token; kind: LanguageSymbolKind; detail: string } {
+  private topLevelSignature(declaration: TopLevelDeclaration): { name: Token; kind: LanguageSymbolKind; detail: string } {
     switch (declaration.kind) {
       case 'constant': return { name: declaration.name, kind: 'constant', detail: `const ${declaration.name.text} = ${this.text(declaration.value)}` };
       case 'range': return {
@@ -379,11 +384,20 @@ class Binder {
           detail: `${prefix} ${definition.name.text}${parameters ? `(${parameters})` : ''}`,
         };
       }
+      case 'unsupported':
+        switch (declaration.construct) {
+          case 'menu': return { name: declaration.name, kind: 'menu', detail: `menu ${declaration.name.text}` };
+          case 'animation': return {
+            name: declaration.name, kind: 'animation',
+            detail: `animation ${declaration.name.text} = ${declaration.value.scene.text}${declaration.value.target ? ` target ${declaration.value.target.text}` : ''}`,
+          };
+          case 'constraint': return { name: declaration.name, kind: 'constraint', detail: `constraint ${declaration.name.text}` };
+          case 'import': return { name: declaration.name, kind: 'import', detail: `import ${declaration.name.text} = ${declaration.value.import.filename.text}` };
+        }
     }
   }
 
   private declareTopLevel(declaration: TopLevelDeclaration): void {
-    if (declaration.kind === 'unsupported') return;
     const signature = this.topLevelSignature(declaration);
     const symbol = this.declare(this.globalScope, signature.name, signature.kind, signature.detail, undefined, declaration);
     this.topLevelSymbols.push(symbol);
@@ -418,7 +432,8 @@ class Binder {
     this.symbols.push(symbol);
     this.addOccurrence(symbol, token, true);
     const identity = key(kind === 'parameter' || kind === 'variable' ? 'variable'
-      : kind === 'composite' || kind === 'process' ? 'definition' : kind, token.text);
+      : kind === 'composite' || kind === 'process' || kind === 'constraint' || kind === 'import' ? 'definition'
+        : kind === 'animation' ? 'menu' : kind, token.text);
     const previous = scope.names.get(identity);
     if (!previous) scope.names.set(identity, symbol);
     else if (this.checks && duplicateMessage) this.error(duplicateMessage, token);
@@ -430,11 +445,26 @@ class Binder {
   }
 
   private recordCompletionScope(scope: Scope, start: number, end: number): void {
-    const symbols = new Map<number, SemanticSymbol>();
-    for (let current: Scope | undefined = scope; current; current = current.parent) {
-      for (const symbol of current.names.values()) symbols.set(symbol.id, symbol);
-    }
-    this.completionScopes.push({ start, end, symbols: [...symbols.values()] });
+    const symbolCount = this.symbols.length;
+    let symbols: readonly SemanticSymbol[] | undefined;
+    this.completionScopes.push({
+      start,
+      end,
+      // Diagnostic-only edits must not copy the growing global symbol table into every
+      // declaration. Resolve the same point-in-time scope snapshot only if completion selects it.
+      get symbols() {
+        if (symbols === undefined) {
+          const visible = new Map<number, SemanticSymbol>();
+          for (let current: Scope | undefined = scope; current; current = current.parent) {
+            for (const symbol of current.names.values()) {
+              if (symbol.id < symbolCount) visible.set(symbol.id, symbol);
+            }
+          }
+          symbols = [...visible.values()];
+        }
+        return symbols;
+      },
+    });
   }
 
   private resolve(scope: Scope, namespaces: readonly string[], name: string): SemanticSymbol | undefined {
@@ -1018,7 +1048,6 @@ class Binder {
   }
 
   private walkTopLevel(declaration: TopLevelDeclaration): void {
-    if (declaration.kind === 'unsupported') return;
     const symbol = this.entrySymbols.get(declaration)!;
     switch (declaration.kind) {
       case 'constant': {
@@ -1042,6 +1071,31 @@ class Binder {
         this.walkFormula(declaration.value, this.child(this.globalScope, symbol));
         if (declaration.alphabet) this.walkLabel(declaration.alphabet, this.globalScope, true, true);
         return;
+      case 'unsupported':
+        switch (declaration.construct) {
+          case 'menu': this.walkLabel(declaration.value.actions, this.globalScope, true, true); return;
+          case 'animation': {
+            if (declaration.value.target) {
+              this.reference(this.globalScope, ['definition'], declaration.value.target,
+                `Unknown animation target '${declaration.value.target.text}'`);
+            }
+            for (const part of declaration.value.parts) {
+              const definition = this.resolve(this.globalScope, ['definition'], part.name.text);
+              if (definition) this.addOccurrence(definition, part.name, false);
+              if (part.relabel) this.walkRelabels(part.relabel, this.globalScope);
+            }
+            if (declaration.value.actions) this.walkRelabels(declaration.value.actions, this.globalScope);
+            if (declaration.value.controls) this.walkRelabels(declaration.value.controls, this.globalScope);
+            return;
+          }
+          case 'constraint':
+            this.walkFormula(declaration.value.constraint.formula, this.child(this.globalScope, symbol));
+            if (declaration.value.constraint.alphabet) {
+              this.walkLabel(declaration.value.constraint.alphabet, this.globalScope, true, true);
+            }
+            return;
+          case 'import': return;
+        }
     }
   }
 }
@@ -1064,11 +1118,11 @@ export function analyzeSource(source: string, options: AnalysisOptions = {}): So
     const checks = syntax.problems.every(problem => problem instanceof DuplicateDefinitionError || problem instanceof UnsupportedConstructError);
     const binder = new Binder(source, syntax.program, checks, control);
     binder.analyze();
-    const diagnostics = sortDiagnostics([...syntax.problems.map(diagnostic), ...binder.diagnostics]);
+    const diagnostics = sortDiagnostics([...syntax.problems].map(diagnostic).concat(binder.diagnostics));
     const occurrences = new Map<string, readonly Occurrence[]>();
     for (const [identity, values] of binder.occurrences) occurrences.set(identity, Object.freeze([...values]));
     return {
-      status: 'ready', source, positions, tokens: syntax.tokens, program: syntax.program,
+      status: 'ready', source, positions, tokens: syntax.tokens, program: syntax.program, syntaxValid: checks,
       symbols: binder.symbols, topLevelSymbols: binder.topLevelSymbols, occurrences,
       completionScopes: binder.completionScopes, actions: binder.actions,
       report: { status: 'ready', diagnostics },

@@ -284,44 +284,48 @@ test('duplicate index variables are diagnosed instead of shadowing outer binding
   }
 });
 
-test('valid menu declarations fail atomically as unsupported constructs', () => {
+test('menu declarations expose their control alphabet without changing process semantics', () => {
   const source = 'P = (go -> P).\nmenu RUN = {go, stop}';
   const result = compile(source);
-  assert.equal(result.ok, false, JSON.stringify(result));
-  assert.deepEqual(Object.keys(result).sort(), ['diagnostics', 'ok']);
-  assert.equal(result.diagnostics.length, 1);
-  assert.equal(result.diagnostics[0].code, 'unsupported-construct');
-  assert.equal(result.diagnostics[0].severity, 'error');
-  assert.equal(result.diagnostics[0].construct, 'menu');
-  assert.match(result.diagnostics[0].message, /menu/);
-  assert.deepEqual(result.diagnostics[0].span, { offset: source.indexOf('menu'), length: 'menu'.length });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.deepEqual(result.lts.transitions.map(({ from, action, to }) => ({ from, action, to })), [
+    { from: 0, action: 'go', to: 0 },
+  ]);
+  assert.deepEqual(result.model.menus, [{
+    kind: 'menu', name: 'RUN', alphabet: ['go', 'stop'], actions: null, controls: null, enabled: true,
+    span: { offset: source.indexOf('menu'), length: 'menu RUN = {go, stop}'.length },
+    nameSpan: { offset: source.indexOf('RUN'), length: 'RUN'.length },
+  }]);
 
   const malformed = compile('menu RUN {go}');
   assert.equal(malformed.ok, false);
+  assert.deepEqual(Object.keys(malformed).sort(), ['diagnostics', 'ok']);
   assert.equal(malformed.diagnostics[0].code, 'invalid-source');
   assert.equal(malformed.diagnostics[0].construct, undefined);
 });
 
-test('animation, constraint, and AUT import declarations have atomic unsupported diagnostics', () => {
-  const sources = [
-    ['animation', 'animation A = "scene.xml"'],
-    ['animation', 'animation A = "scene.xml" target SYS compose {B || C/{x/y}} actions {x/y} controls {start/stop}'],
-    ['constraint', 'constraint C = []!(a && b)'],
-    ['constraint', 'constraint C(N=2) = [](a[N] -> <>b[N]) + {a,b}'],
-    ['import', 'import P = "P.aut"'],
-  ];
-  for (const [construct, source] of sources) {
-    const result = compile(source);
-    assert.equal(result.ok, false, source);
-    assert.equal(result.diagnostics.length, 1, `${source}: ${JSON.stringify(result)}`);
-    assert.equal(result.diagnostics[0].code, 'unsupported-construct', `${source}: ${JSON.stringify(result)}`);
-    assert.equal(result.diagnostics[0].construct, construct);
-    assert.deepEqual(result.diagnostics[0].span, { offset: 0, length: construct.length });
-    assert.deepEqual(Object.keys(result).sort(), ['diagnostics', 'ok']);
-  }
+test('animation, constraint, and AUT declarations integrate with composition instead of being discarded', () => {
+  const source = `
+    P = (go -> P).
+    import I = "I.aut"
+    constraint C = []!stop + {go,tick,stop}
+    animation A = "scene.xml" target SYS actions {press/go} controls {halt/tick}
+    ||SYS = (P || I || C).
+  `;
+  const result = compile(source, 'SYS', { autResolver: () => 'des(0,1,1)\n(0,"tick",0)\n' });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.deepEqual(new Set(result.lts.transitions.map(({ from, action, to }) => `${from}:${action}:${to}`)), new Set([
+    '0:go:0', '0:tick:0',
+  ]));
+  assert.deepEqual(result.model.targets, ['P', 'I', 'C', 'SYS']);
+  assert.equal(result.model.menus.length, 1);
+  assert.equal(result.model.menus[0].kind, 'animation');
+  assert.equal(result.model.menus[0].enabled, true);
+  assert.deepEqual(result.model.menus[0].actions, [{ from: 'press', to: 'go' }]);
+  assert.deepEqual(result.model.menus[0].controls, [{ from: 'halt', to: 'tick' }]);
 });
 
-test('malformed deferred declarations remain invalid source even after a valid deferred prefix', () => {
+test('malformed supported declarations remain invalid source even after a valid declaration prefix', () => {
   const sources = [
     'menu M = {}',
     'menu M = {go}.',
@@ -345,6 +349,73 @@ test('malformed deferred declarations remain invalid source even after a valid d
     assert.equal(result.diagnostics[0].code, 'invalid-source', `${source}: ${JSON.stringify(result)}`);
     assert.equal(result.diagnostics[0].construct, undefined, source);
   }
+});
+
+test('source, composition, and transformation transition limits are inclusive and structured', () => {
+  const source = 'P = (a -> Q | b -> R), Q = STOP, R = STOP.';
+  const atSourceLimit = compile(source, undefined, { maxTransitions: 2 });
+  assert.equal(atSourceLimit.ok, true, JSON.stringify(atSourceLimit));
+  assert.equal(atSourceLimit.lts.transitions.length, 2);
+  const aboveSourceLimit = compile(source, undefined, { maxTransitions: 1 });
+  assert.equal(aboveSourceLimit.ok, false, JSON.stringify(aboveSourceLimit));
+  assert.deepEqual(Object.keys(aboveSourceLimit).sort(), ['diagnostics', 'ok']);
+  assert.equal(aboveSourceLimit.diagnostics[0].code, 'transition-limit');
+  assert.equal(aboveSourceLimit.diagnostics[0].operation, 'compile');
+
+  const compositionSource = 'A = (a -> A | x -> A). B = (b -> B | y -> B). ||SYS = (A || B).';
+  const atCompositionLimit = compile(compositionSource, 'SYS', { maxTransitions: 4 });
+  assert.equal(atCompositionLimit.ok, true, JSON.stringify(atCompositionLimit));
+  assert.equal(atCompositionLimit.composition.kind, 'completed');
+  assert.equal(atCompositionLimit.lts.transitions.length, 4);
+  const aboveCompositionLimit = compile(compositionSource, 'SYS', { maxTransitions: 3 });
+  assert.equal(aboveCompositionLimit.ok, true, JSON.stringify(aboveCompositionLimit));
+  assert.equal(aboveCompositionLimit.lts, undefined);
+  assert.equal(aboveCompositionLimit.composition.kind, 'inconclusive');
+  assert.equal(aboveCompositionLimit.composition.diagnostics[0].code, 'transition-limit');
+  assert.equal(aboveCompositionLimit.model.components.every(graph => graph.transitions.length <= 3), true);
+
+  const transformSource = 'P = (a -> Q | b -> R), Q = (q -> Q), R = (r -> R).';
+  const original = compile(transformSource);
+  assert.equal(original.ok, true, JSON.stringify(original));
+  assert.equal(original.lts.transitions.length, 4);
+  for (const transform of [minimize, determinize]) {
+    const atLimit = transform(original.lts, { maxTransitions: 4 });
+    assert.equal(atLimit.ok, true, JSON.stringify(atLimit));
+    assert.equal(atLimit.value.transitions.length, 4);
+    const aboveLimit = transform(original.lts, { maxTransitions: 3 });
+    assert.equal(aboveLimit.ok, false, JSON.stringify(aboveLimit));
+    assert.deepEqual(Object.keys(aboveLimit).sort(), ['diagnostics', 'ok']);
+    assert.equal(aboveLimit.diagnostics[0].code, 'transition-limit');
+    assert.equal(aboveLimit.diagnostics[0].graph, original.lts.id);
+  }
+
+  for (const invalid of [{ maxTransitions: -1 }, { maxTransitions: 1.5 }, { maxTransitions: Number.MAX_SAFE_INTEGER + 1 }]) {
+    assert.equal(compile(source, undefined, invalid).diagnostics[0].code, 'invalid-options');
+    assert.equal(minimize(original.lts, invalid).diagnostics[0].code, 'invalid-options');
+    assert.equal(determinize(original.lts, invalid).diagnostics[0].code, 'invalid-options');
+  }
+});
+
+test('constraint generation and assertion tableau transition limits are inclusive', () => {
+  const constraint = 'constraint C = []!stop + {go,stop}\n||SYS = C.';
+  const atConstraintLimit = compile(constraint, 'SYS', { maxTransitions: 3 });
+  assert.equal(atConstraintLimit.ok, true, JSON.stringify(atConstraintLimit));
+  assert.equal(atConstraintLimit.composition.kind, 'completed');
+  const aboveConstraintLimit = compile(constraint, 'SYS', { maxTransitions: 2 });
+  assert.equal(aboveConstraintLimit.ok, false, JSON.stringify(aboveConstraintLimit));
+  assert.equal(aboveConstraintLimit.diagnostics[0].code, 'transition-limit');
+  assert.match(aboveConstraintLimit.diagnostics[0].message, /tableau/);
+
+  const asserted = compile('P = (a -> Q), Q = (a -> P).\nassert A = []!stop');
+  assert.equal(asserted.ok, true, JSON.stringify(asserted));
+  const atAssertionLimit = checkAssertion(asserted.model, 'A', { fairChoice: false, maxTransitions: 3 });
+  assert.equal(atAssertionLimit.kind, 'satisfied', JSON.stringify(atAssertionLimit));
+  assert.equal(atAssertionLimit.statistics.searchSteps, 3);
+  const aboveAssertionLimit = checkAssertion(asserted.model, 'A', { fairChoice: false, maxTransitions: 2 });
+  assert.equal(aboveAssertionLimit.kind, 'inconclusive', JSON.stringify(aboveAssertionLimit));
+  assert.equal(aboveAssertionLimit.diagnostics[0].code, 'transition-limit');
+  assert.equal(aboveAssertionLimit.statistics.searchSteps, 2);
+  assert.equal(checkAssertion(asserted.model, 'A', { maxTransitions: -1 }).diagnostics[0].code, 'invalid-options');
 });
 
 test('malformed input produces a structured source diagnostic instead of a graph', () => {

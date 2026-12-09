@@ -5,6 +5,7 @@
 - **Decision ticket:** [Choose the first-release FSP language coverage](https://github.com/davprs/ltsa.ts/issues/4)
 - **Parent map:** [Define the first release of LTSA for the web](https://github.com/davprs/ltsa.ts/issues/1)
 - **Compatibility evidence:** [Classic Java LTSA reference baseline](../research/classic-java-ltsa-reference-baseline.md)
+- **Scope update:** [ADR 0009](0009-complete-fsp-and-editor-scope.md) supersedes this decision's deferral-only statements for `menu`, `animation`, `constraint`, and AUT `import`.
 
 ## Context
 

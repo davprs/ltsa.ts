@@ -1,0 +1,277 @@
+{
+  "schema": "ltsa-benchmark-manifest-v1",
+  "revision": "2026-12-09-reference-linux-x64-v2",
+  "capturedAt": "2026-12-09T12:38:13.644Z",
+  "referenceEnvironment": {
+    "operatingSystem": "linux 7.0.14-sailor.8-x86_64-4k",
+    "platform": "linux",
+    "architecture": "x64",
+    "node": "v24.23.0",
+    "typescript": "5.9.3",
+    "hardware": {
+      "logicalCpus": 4,
+      "availableParallelism": 4,
+      "cpuModel": "AMD EPYC",
+      "totalMemoryBytes": 8402345984
+    },
+    "powerState": {
+      "availability": "unavailable",
+      "observation": "unobserved",
+      "source": "/sys/class/power_supply",
+      "value": null,
+      "reason": "The reference OS exposes no power-supply telemetry; AC/battery state is not inferred."
+    },
+    "constraints": {
+      "cpu": {
+        "availability": "available",
+        "observation": "observed",
+        "source": "/sys/fs/cgroup (cgroup v2)",
+        "quota": null,
+        "effectiveCpuset": "0-3"
+      },
+      "memory": {
+        "availability": "unavailable",
+        "observation": "unobserved",
+        "source": "/sys/fs/cgroup",
+        "maximum": null,
+        "high": null,
+        "reason": "No cgroup v2 memory limit was readable; no memory limit is inferred."
+      }
+    },
+    "runtimePatches": {
+      "platform": {
+        "availability": "unavailable",
+        "observation": "undeclared",
+        "description": null,
+        "reason": "No runtime-patch declaration was supplied; patched or unpatched state is not inferred."
+      },
+      "acceptanceHarness": [
+        "application and build sources are not patched by the acceptance suite",
+        "an init script instruments real Worker traffic and layouts; only explicitly named adversarial/lifecycle journeys inject messages or analysis delay",
+        "performance journeys use zero injected analysis delay and isolated browser contexts"
+      ]
+    },
+    "browser": {
+      "version": "HeadlessChrome/158.0.8127.91",
+      "headless": "shell",
+      "configuredFlags": [
+        "--no-sandbox",
+        "--disable-dev-shm-usage",
+        "--disable-gpu",
+        "--disable-background-networking",
+        "--disable-component-update",
+        "--no-first-run"
+      ],
+      "observedFlags": [
+        "--allow-pre-commit-input",
+        "--disable-background-networking",
+        "--disable-background-timer-throttling",
+        "--disable-backgrounding-occluded-windows",
+        "--disable-breakpad",
+        "--disable-client-side-phishing-detection",
+        "--disable-component-extensions-with-background-pages",
+        "--disable-component-updates",
+        "--disable-crash-reporter",
+        "--disable-default-apps",
+        "--disable-dev-shm-usage",
+        "--disable-hang-monitor",
+        "--disable-infobars",
+        "--disable-ipc-flooding-protection",
+        "--disable-popup-blocking",
+        "--disable-prompt-on-repost",
+        "--disable-renderer-backgrounding",
+        "--disable-search-engine-choice-screen",
+        "--disable-sync",
+        "--enable-automation",
+        "--export-tagged-pdf",
+        "--force-color-profile=srgb",
+        "--generate-pdf-document-outline",
+        "--metrics-recording-only",
+        "--no-first-run",
+        "--password-store=basic",
+        "--use-mock-keychain",
+        "--disable-features=Translate,AcceptCHFrame,MediaRouter,OptimizationHints,WebUIReloadButton,WebUIOmniboxPopup,WebUIOmniboxAimPopup,ProcessPerSiteUpToMainFrameThreshold,IsolateSandboxedIframes",
+        "--enable-features=PdfOopif",
+        "--headless",
+        "--hide-scrollbars",
+        "--mute-audio",
+        "--disable-extensions",
+        "--no-sandbox",
+        "--disable-dev-shm-usage",
+        "--disable-gpu",
+        "--disable-background-networking",
+        "--disable-component-update",
+        "--no-first-run",
+        "--remote-debugging-port=0",
+        "--user-data-dir=/tmp/puppeteer_dev_chrome_profile-FHlvCq"
+      ],
+      "observationSource": "Puppeteer Browser.process().spawnargs from the reference run"
+    },
+    "cacheState": "new isolated context per journey; cold startup uses separate contexts; warm language gates discard five warm-ups"
+  },
+  "lockfile": {
+    "file": "package-lock.json",
+    "sha256": "89bd202a08832c619d4286f3f69d690083c1b0786d3f61ebffffa8ab42b8a9a4"
+  },
+  "artifacts": {
+    "pagesIndex": {
+      "file": "dist-pages/index.html",
+      "sha256": "6a650f89e8ac5f40c3423bedcfb764c64dc917c1dcb55ec5b6fa52730eda24b8"
+    },
+    "standaloneHtml": {
+      "file": "dist-standalone/index.html",
+      "sha256": "535ffce7a2eaef715ea08edada1aea664f7abe01ab51cbcbbec625e149ea55d2"
+    },
+    "nodeDistIndex": {
+      "file": "dist/index.js",
+      "sha256": "32d032ab786bf395facd43dfcd1a8e6ab95abe8fb4273a47de651ea41597e40e"
+    },
+    "nodeDistTree": {
+      "algorithm": "ltsa-directory-sha256-v1",
+      "directory": "dist",
+      "fileCount": 76,
+      "sha256": "f2361c3359b2d116cc53adf78d381ea78ce3ccd15a88b24749dcc1275e1c716f"
+    }
+  },
+  "fixtures": {
+    "ordinary": {
+      "generator": "test/browser/runtime-gates.mjs:processFixture(20, 0)",
+      "bytes": 544,
+      "lines": 22,
+      "reference": "P0019",
+      "sha256": "b103df26feac7800d78a683ee07340ae90fb85fe54d1f8fc7ee0aa978f2e31f8",
+      "cacheState": "generated deterministically; no fixture cache is reused",
+      "report": "test-results/performance-language-ordinary/report.json"
+    },
+    "large": {
+      "generator": "test/browser/runtime-gates.mjs:processFixture(9998, 262144)",
+      "bytes": 262144,
+      "lines": 10000,
+      "reference": "P9997",
+      "sha256": "743dcab7869656b37545ea39e9c9bb028701079dea81a3ebfb3985cff8d94095",
+      "cacheState": "generated deterministically; no fixture cache is reused",
+      "report": "test-results/performance-language-large/report.json"
+    },
+    "medium": {
+      "name": "DiningPhilosophers.lts",
+      "sourceRevision": "67aa3f3c0bb9c287282a81c9fc829ef16abe6918",
+      "provenance": "https://github.com/yylonly/LTSA/blob/67aa3f3c0bb9c287282a81c9fc829ef16abe6918/Chapter_examples/chapter6_lts/DiningPhilosophers.lts",
+      "target": "DINERS",
+      "states": 7774,
+      "transitions": 34240,
+      "sha256": "8a3324d7803d1211f7f718e0a78a798385dee3aafbc8312d78fc64a3297cf7e1",
+      "cacheState": "external cache admitted only after SHA-256 verification; download is setup, never a measured operation",
+      "reports": [
+        "test-results/performance-medium-safety/report.json",
+        "test-results/performance-node-medium-safety/report.json"
+      ]
+    },
+    "heavy": {
+      "generator": "test/browser/semantic-performance-gates.mjs:HEAVY_SOURCE",
+      "target": "P",
+      "states": 100000,
+      "transitions": 500000,
+      "sha256": "319b806a5646b9ac56357612e8bebf89b7ae11e0c389f5c11b2b322c371085e7",
+      "cacheState": "generated inline; no fixture cache is reused",
+      "report": "test-results/performance-heavy-safety/report.json"
+    },
+    "concurrentEditing": {
+      "generator": "test/browser/semantic-performance-gates.mjs:HEAVY_SOURCE",
+      "sha256": "319b806a5646b9ac56357612e8bebf89b7ae11e0c389f5c11b2b322c371085e7",
+      "cacheState": "generated inline; no fixture cache is reused",
+      "report": "test-results/performance-concurrent-editing/report.json"
+    },
+    "visual": {
+      "generator": "test/browser/production.mjs:sourceFor(revision)",
+      "warmUpRevisions": [0, 4],
+      "measuredRevisions": [5, 34],
+      "reportedSourceRevision": 34,
+      "states": 80,
+      "transitions": 280,
+      "sha256": "e32b4378e686258264fecf31a779e5504a0c364e34fc2fce0b849a2a1997d8bd",
+      "cacheState": "generated inline per revision; no fixture cache is reused",
+      "report": "test-results/performance-graph-layout/report.json"
+    },
+    "textualFallback": {
+      "generator": "test/browser/production.mjs:1100-range textual fallback source",
+      "target": "P",
+      "states": 1101,
+      "transitions": 1100,
+      "sha256": "443ff4f751c31f0e4b0df091e64eb346ff0e64b110d19309110c76f141e58ea5",
+      "cacheState": "generated inline; no fixture cache is reused",
+      "report": "test-results/textual-fallback/performance.json"
+    },
+    "initialAssets": {
+      "fixture": "selected homepage and its required JavaScript, CSS, and font assets",
+      "artifactIdentity": "artifacts.pagesIndex",
+      "cacheState": "new isolated browser context with HTTP cache disabled during measurement",
+      "report": "test-results/pages-home-guide/initial-assets.json"
+    },
+    "workerReplacement": {
+      "generator": "test/browser/production.mjs:manual restart and cancellation fixture",
+      "target": "P",
+      "states": 1,
+      "transitions": 1,
+      "sha256": "0b3ccc20ef3b2a54bf138093741f76e141c3080d99a120d47a5ff87898b3441a",
+      "cacheState": "generated inline; no fixture cache is reused",
+      "report": "test-results/analysis-lifecycle/report.json"
+    },
+    "coldStartup": {
+      "fixture": "selected workbench shell, language ready, analysis ready, local fonts ready",
+      "artifactIdentity": "artifacts.pagesIndex",
+      "cacheState": "10 separate browser contexts with HTTP cache disabled",
+      "reports": [
+        "test-results/performance-cold-startup.json",
+        "test-results/performance-throttled-startup.json"
+      ]
+    },
+    "lifecycle": {
+      "generator": "test/browser/runtime-gates.mjs:lifecycleCycle",
+      "cacheState": "five warm-up cycles followed by 100 cycles in one isolated context",
+      "artifactIdentity": "artifacts.pagesIndex",
+      "report": "test-results/lifecycle-soak/report.json"
+    }
+  },
+  "limits": {
+    "diagnosticDebounceMs": 150,
+    "performance": {
+      "ordinaryCompletionP95Ms": 100,
+      "ordinaryReferencesP95Ms": 250,
+      "ordinaryDiagnosticsP95Ms": 300,
+      "largeCompletionP95Ms": 250,
+      "largeReferencesP95Ms": 750,
+      "largeDiagnosticsP95Ms": 1000,
+      "mediumCompileSafetyChromeP95Ms": 4000,
+      "mediumCompileSafetyNodeP95Ms": 2000,
+      "mediumCompileSafetyMemoryBytes": 268435456,
+      "heavySafetyP95Ms": 10000,
+      "heavySafetyMemoryBytes": 536870912,
+      "editingInputToPaintP95Ms": 100,
+      "analysisLongTaskThresholdMs": 100,
+      "workerReplacementReadyMs": 1000,
+      "coldDesktopStartupP95Ms": 2000,
+      "throttledStartupP95Ms": 4000,
+      "initialPagesGzipBytes": 1048576,
+      "standaloneUncompressedBytes": 5242880,
+      "dagreLayoutP95Ms": 500,
+      "traversalOverlayP95Ms": 50,
+      "textualFallbackVisibleMs": 1000,
+      "lifecycleRetainedHeapBytes": 16777216,
+      "lifecycleRetainedHeapFraction": 0.1
+    },
+    "resources": {
+      "standaloneMaxStates": 500000,
+      "standaloneMaxTransitions": 500000,
+      "browserMaxStates": 100000,
+      "browserMaxTransitions": 500000,
+      "maxSteps": 10000000,
+      "automaticDagreStates": 80,
+      "automaticDagreTransitions": 280,
+      "transitionRowsPerPage": 400,
+      "eligibleActionsPerPage": 80,
+      "visibleTraceSteps": 160,
+      "traversalHistoryTransitions": 500000,
+      "sourceImportBytes": 2097152
+    }
+  }
+}

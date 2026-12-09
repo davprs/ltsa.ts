@@ -1,0 +1,28 @@
+export {
+  DEFAULT_SAVE_DEBOUNCE_MS,
+  DEFAULT_SOURCE_STORAGE_KEY,
+  MAX_MODEL_NAME_CHARACTERS,
+  MAX_NAMED_MODELS,
+  SAVE_STATUS,
+  SOURCE_STORAGE_SCHEMA,
+  SOURCE_STORAGE_VERSION,
+  SourcePersistence,
+  createSourcePersistence,
+  exampleProvenanceLabel,
+} from './source-persistence.js';
+export type {
+  ActiveUpdate,
+  BundledExample,
+  DraftInput,
+  ExampleReference,
+  JsonObject,
+  JsonValue,
+  PersistenceError,
+  PersistenceResult,
+  PersistenceScheduler,
+  PersistenceSnapshot,
+  SaveStatus,
+  SourceDocument,
+  SourcePersistenceOptions,
+  StorageLike,
+} from './source-persistence.js';

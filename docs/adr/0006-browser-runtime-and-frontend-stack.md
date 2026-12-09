@@ -6,6 +6,7 @@
 - **Parent map:** [Define the first release of LTSA for the web](https://github.com/davprs/ltsa.ts/issues/1)
 - **Related decisions:** [ADR 0002](0002-lts-graph-operations-traversal-and-visualization.md), [ADR 0004](0004-standalone-typescript-engine-contract.md), [ADR 0005](0005-first-release-fsp-language-server-capabilities.md)
 - **Evidence:** [Browser-based FSP language-server options](../research/browser-fsp-language-server.md), [Supplied frontend reference inventory](../research/frontend-reference-inventory.md)
+- **Scope update:** [ADR 0009](0009-complete-fsp-and-editor-scope.md) adds LSP semantic tokens and advanced editor operations without changing the two-Worker architecture.
 
 ## Context
 

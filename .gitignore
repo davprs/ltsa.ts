@@ -3,3 +3,5 @@ dist/
 .cache/
 test-results/
 prototype/workbench.html
+dist-pages/
+dist-standalone/

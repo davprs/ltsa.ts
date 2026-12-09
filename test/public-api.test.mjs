@@ -383,10 +383,20 @@ test('compilation limits and cancellation distinguish required components from f
   assert.equal(cancelled.ok, false);
   assert.equal(cancelled.diagnostics[0].code, 'cancelled');
 
-  let calls = 0;
-  const cancelledComposition = LTSA.compile(source, 'S', { shouldCancel: () => ++calls > 86 });
-  assert.equal(cancelledComposition.ok, true, JSON.stringify(cancelledComposition));
-  assert.equal(cancelledComposition.composition.kind, 'inconclusive');
+  let cancelledComposition;
+  // Do not couple this phase-boundary check to a magic callback count: added
+  // component semantics may need more work without changing cancellation behavior.
+  for (let threshold = 1; threshold <= 500 && !cancelledComposition; threshold++) {
+    let calls = 0;
+    const candidate = LTSA.compile(source, 'S', { shouldCancel: () => ++calls > threshold });
+    if (!candidate.ok) {
+      assert.equal(candidate.diagnostics[0].code, 'cancelled', JSON.stringify(candidate));
+      continue;
+    }
+    cancelledComposition = candidate;
+  }
+  assert.ok(cancelledComposition, 'compilation must reach a cancellable composition phase');
+  assert.equal(cancelledComposition.composition.kind, 'inconclusive', JSON.stringify(cancelledComposition));
   assert.equal(cancelledComposition.composition.diagnostics[0].code, 'cancelled');
   assert.deepEqual(cancelledComposition.model.components, components.model.components);
   assert.equal(LTSA.compile(source, 'S', { maxSteps: -1 }).diagnostics[0].code, 'invalid-options');

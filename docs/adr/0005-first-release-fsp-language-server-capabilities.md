@@ -6,6 +6,7 @@
 - **Parent map:** [Define the first release of LTSA for the web](https://github.com/davprs/ltsa.ts/issues/1)
 - **Research:** [Browser-based FSP language-server options](../research/browser-fsp-language-server.md)
 - **Related decisions:** [ADR 0001](0001-first-release-fsp-language-coverage.md), [ADR 0004](0004-standalone-typescript-engine-contract.md)
+- **Scope update:** [ADR 0009](0009-complete-fsp-and-editor-scope.md) adds the previously deferred editor features and replaces full-only synchronization with validated incremental UTF-16 synchronization.
 
 ## Context
 

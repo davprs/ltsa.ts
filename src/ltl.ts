@@ -5,7 +5,7 @@ import { outgoing } from './graph.js';
 import type { Lts, Transition } from './graph.js';
 import { FspError } from './syntax.js';
 import type { FormulaExpr, Program } from './syntax.js';
-import { DEFAULT_MAX_STATES, WorkBudget } from './resources.js';
+import { DEFAULT_MAX_STATES, DEFAULT_MAX_TRANSITIONS, WorkBudget } from './resources.js';
 
 export type FormulaNode =
   | { readonly kind: 'true' | 'false' }
@@ -30,7 +30,7 @@ export interface Assertion {
 
 export type AssertionSearchResult = ({ readonly kind: 'satisfied' }
   | ({ readonly kind: 'violation'; readonly stuttering: boolean; readonly valuations: readonly bigint[] } & CycleWitness)
-  | { readonly kind: 'inconclusive'; readonly reason: 'state-limit' }) & {
+  | { readonly kind: 'inconclusive'; readonly reason: 'state-limit' | 'transition-limit' }) & {
     readonly statistics: { readonly visitedStates: number; readonly searchSteps: number };
   };
 
@@ -38,6 +38,8 @@ export interface AssertionOptions {
   /** Under fair choice, transitions enabled infinitely often must occur infinitely often. */
   readonly fairChoice?: boolean;
   readonly maxStates?: number;
+  /** Maximum generated product-tableau transitions; the limit itself is inclusive. */
+  readonly maxTransitions?: number;
   readonly control?: WorkBudget;
 }
 
@@ -218,7 +220,8 @@ interface TableauEdge extends Transition {
 
 /** Check all executions; a terminal state repeats its final valuation indefinitely. */
 export function findAssertionCounterexample(lts: Lts, assertion: Assertion, {
-  fairChoice = true, maxStates = DEFAULT_MAX_STATES, control = new WorkBudget('Assertion check'),
+  fairChoice = true, maxStates = DEFAULT_MAX_STATES, maxTransitions = DEFAULT_MAX_TRANSITIONS,
+  control = new WorkBudget('Assertion check'),
 }: AssertionOptions = {}): AssertionSearchResult {
   const { nodes, propositions, negatedFormula } = assertion;
   const edges = outgoing(lts);
@@ -243,8 +246,9 @@ export function findAssertionCounterexample(lts: Lts, assertion: Assertion, {
   const states = [{ id: 0, model: lts.initial, valuation: initial, next: [negatedFormula] }];
   const registered = new Map<string, number>();
   let searchSteps = 0;
+  let limitReason: 'state-limit' | 'transition-limit' = 'state-limit';
   const statistics = () => ({ visitedStates: states.length, searchSteps });
-  const limited = (): AssertionSearchResult => ({ kind: 'inconclusive', reason: 'state-limit', statistics: statistics() });
+  const limited = (): AssertionSearchResult => ({ kind: 'inconclusive', reason: limitReason, statistics: statistics() });
   function advance(from: number, model: number, valuation: bigint, pending: readonly number[], step?: Transition): boolean {
     const key = `${valuation}:${pending.join(',')}`;
     let expansions = conditions.get(key);
@@ -263,6 +267,10 @@ export function findAssertionCounterexample(lts: Lts, assertion: Assertion, {
         registered.set(stateKey, to);
         states.push({ id: to, model, valuation, next: [...next] });
         tableau.push([]);
+      }
+      if (searchSteps >= maxTransitions) {
+        limitReason = 'transition-limit';
+        return false;
       }
       tableau[from].push({ from, to, action: step?.action ?? '', step, postponed });
       searchSteps++;

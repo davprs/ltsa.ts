@@ -1,9 +1,11 @@
 import type { SourceSpan } from './diagnostics.js';
 
 export const DEFAULT_MAX_STATES = 500_000;
-export const DEFAULT_MAX_STEPS = 500_000;
+export const DEFAULT_MAX_TRANSITIONS = 500_000;
+/** Defensive operation-work ceiling; independent of the state/transition ceilings in ADR 0008. */
+export const DEFAULT_MAX_STEPS = 10_000_000;
 
-export type ResourceFailureCode = 'cancelled' | 'search-limit' | 'state-limit';
+export type ResourceFailureCode = 'cancelled' | 'search-limit' | 'state-limit' | 'transition-limit';
 
 /** Internal control-flow signal converted to a structured result at the public boundary. */
 export class ResourceFailure extends Error {
@@ -55,5 +57,11 @@ export class WorkBudget {
   ensureStates(nextCount: number, maxStates: number, message: string, span: SourceSpan | null = null): void {
     this.checkCancellation(span);
     if (nextCount > maxStates) throw new ResourceFailure('state-limit', message, span);
+  }
+
+  /** Limits are inclusive: exactly maxTransitions is accepted and the next generated edge fails. */
+  ensureTransitions(nextCount: number, maxTransitions: number, message: string, span: SourceSpan | null = null): void {
+    this.checkCancellation(span);
+    if (nextCount > maxTransitions) throw new ResourceFailure('transition-limit', message, span);
   }
 }

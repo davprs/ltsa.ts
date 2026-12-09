@@ -14,7 +14,9 @@ import type {
   ActionAvoidanceWitness, AssertionFormula, AssertionProposition, AssertionWitness,
   InternalActionCycleWitness, ProgressWitness, SafetyWitness,
 } from './witness.js';
-import { DEFAULT_MAX_STATES, DEFAULT_MAX_STEPS, ResourceFailure, WorkBudget, validCancellation, validLimit } from './resources.js';
+import {
+  DEFAULT_MAX_STATES, DEFAULT_MAX_STEPS, DEFAULT_MAX_TRANSITIONS, ResourceFailure, WorkBudget, validCancellation, validLimit,
+} from './resources.js';
 
 export interface CheckOptions {
   /** Maximum number of graph transitions inspected. */
@@ -27,9 +29,10 @@ export interface CheckStatistics {
   readonly searchSteps: number;
 }
 
-function optionsError(options: CheckOptions, maxStates?: unknown): string | undefined {
+function optionsError(options: CheckOptions, maxStates?: unknown, maxTransitions?: unknown): string | undefined {
   if (!validLimit(options.maxSteps)) return 'Check maxSteps must be a nonnegative safe integer';
   if (maxStates !== undefined && !validLimit(maxStates)) return 'Check maxStates must be a nonnegative safe integer';
+  if (maxTransitions !== undefined && !validLimit(maxTransitions)) return 'Check maxTransitions must be a nonnegative safe integer';
   if (!validCancellation(options.shouldCancel)) return 'Check shouldCancel must be a function';
 }
 
@@ -191,6 +194,8 @@ export interface AssertionCheckOptions extends CheckOptions {
   readonly fairChoice?: boolean;
   /** Maximum number of product-tableau states. */
   readonly maxStates?: number;
+  /** Maximum number of generated product-tableau transitions. */
+  readonly maxTransitions?: number;
 }
 
 interface AssertionResultBase extends CheckResultBase {
@@ -229,7 +234,8 @@ export function checkAssertion(model: CompiledModel, assertionName: string, opti
     nodes: assertion.nodes.map(node => ({ ...node })),
   };
   const base = { assertion: assertionName, assumptions: { fairChoice }, formula, propositions };
-  const invalid = typeof fairChoice !== 'boolean' ? 'Assertion fairChoice must be a boolean' : optionsError(options, options.maxStates);
+  const invalid = typeof fairChoice !== 'boolean' ? 'Assertion fairChoice must be a boolean'
+    : optionsError(options, options.maxStates, options.maxTransitions);
   if (invalid) {
     return {
       kind: 'inconclusive', ...base, graph: binding.original?.id ?? null,
@@ -263,7 +269,8 @@ export function checkAssertion(model: CompiledModel, assertionName: string, opti
   let result: ReturnType<typeof findAssertionCounterexample>;
   try {
     result = findAssertionCounterexample(projection.dense, assertion, {
-      fairChoice, maxStates: options.maxStates ?? DEFAULT_MAX_STATES, control,
+      fairChoice, maxStates: options.maxStates ?? DEFAULT_MAX_STATES,
+      maxTransitions: options.maxTransitions ?? DEFAULT_MAX_TRANSITIONS, control,
     });
   } catch (error) {
     if (!(error instanceof ResourceFailure)) throw error;
@@ -273,10 +280,13 @@ export function checkAssertion(model: CompiledModel, assertionName: string, opti
     };
   }
   if (result.kind === 'inconclusive') {
+    const transitionLimit = result.reason === 'transition-limit';
+    const maximum = transitionLimit ? options.maxTransitions ?? DEFAULT_MAX_TRANSITIONS : options.maxStates ?? DEFAULT_MAX_STATES;
     return {
       kind: 'inconclusive', ...base, graph: graph.id, statistics: result.statistics,
       diagnostics: [{
-        code: 'state-limit', severity: 'error', message: `Assertion '${assertionName}' exceeded the ${options.maxStates ?? DEFAULT_MAX_STATES}-state tableau budget`,
+        code: transitionLimit ? 'transition-limit' : 'state-limit', severity: 'error',
+        message: `Assertion '${assertionName}' exceeded the ${maximum}-${transitionLimit ? 'transition' : 'state'} tableau budget`,
         span: null, graph: graph.id, operation: 'checkAssertion',
       }],
     };

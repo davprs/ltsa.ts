@@ -8,7 +8,7 @@ function tokenSpan(token: Token): SourceSpan {
   return { offset: token.offset, length: token.text.length };
 }
 
-function tokenAt(analysis: ReadySourceAnalysis, offset: number, includeEnd = false): Token | undefined {
+export function tokenAt(analysis: ReadySourceAnalysis, offset: number, includeEnd = false): Token | undefined {
   let low = 0;
   let high = analysis.tokens.length;
   while (low + 1 < high) {
@@ -21,7 +21,7 @@ function tokenAt(analysis: ReadySourceAnalysis, offset: number, includeEnd = fal
   return offset < token.offset + token.text.length || includeEnd && offset === token.offset + token.text.length ? token : undefined;
 }
 
-function symbolsAt(analysis: ReadySourceAnalysis, position: Position): readonly SemanticSymbol[] {
+export function symbolsAt(analysis: ReadySourceAnalysis, position: Position): readonly SemanticSymbol[] {
   const offset = analysis.positions.offsetAt(position);
   const token = tokenAt(analysis, offset, true);
   if (!token) return [];
@@ -121,7 +121,7 @@ export function documentSymbols(analysis: ReadySourceAnalysis): readonly Documen
   return Object.freeze(analysis.topLevelSymbols.map(symbol => documentSymbol(analysis, symbol)));
 }
 
-function inTrivia(source: string, offset: number): boolean {
+export function inTrivia(source: string, offset: number): boolean {
   let state: 'code' | 'line' | 'block' | 'string' = 'code';
   for (let index = 0; index < offset; index++) {
     const current = source[index];
@@ -228,8 +228,8 @@ export function completion(analysis: ReadySourceAnalysis, position: Position): r
   });
   const symbols = visibleSymbols(analysis, offset);
   const expressionSymbols = symbols.filter(symbol => ['constant', 'parameter', 'variable'].includes(symbol.kind));
-  const states = symbols.filter(symbol => ['state', 'process', 'composite'].includes(symbol.kind));
-  const definitions = symbols.filter(symbol => symbol.kind === 'process' || symbol.kind === 'composite');
+  const states = symbols.filter(symbol => ['state', 'process', 'composite', 'constraint', 'import'].includes(symbol.kind));
+  const definitions = symbols.filter(symbol => ['process', 'composite', 'constraint', 'import'].includes(symbol.kind));
   const sets = symbols.filter(symbol => symbol.kind === 'set');
   const ranges = symbols.filter(symbol => symbol.kind === 'range');
   const actions = [...analysis.actions].map(label => item(label, 'action', 'Action label', 'A statically known action label in this document.'));
@@ -238,7 +238,8 @@ export function completion(analysis: ReadySourceAnalysis, position: Position): r
   const linePrefix = analysis.source.slice(lineStart, offset);
   const declaration = containing?.declaration && 'start' in containing.declaration ? containing.declaration : undefined;
   const introducer = /^\s*(const|range|set|progress|fluent|assert)\b/.exec(linePrefix)?.[1];
-  const declarationKind = (introducer === 'const' ? 'constant' : introducer === 'assert' ? 'assertion' : introducer) ?? declaration?.kind;
+  const declarationKind = (introducer === 'const' ? 'constant' : introducer === 'assert' ? 'assertion' : introducer)
+    ?? (declaration?.kind === 'unsupported' ? declaration.construct : declaration?.kind);
   const argumentContext = unmatchedTokensBefore(analysis, offset, '(').some(parenthesis => parenthesis > 0
     && analysis.tokens[parenthesis - 1].kind === 'identifier' && /^[A-Z]/.test(analysis.tokens[parenthesis - 1].text));
   const compositeContext = containing?.kind === 'composite' || !containing && inferredCompositeDeclaration(analysis.source, offset);
@@ -246,7 +247,7 @@ export function completion(analysis: ReadySourceAnalysis, position: Position): r
   if (declarationKind === 'constant' || declarationKind === 'range') {
     return unique(expressionSymbols.map(symbolItem));
   }
-  if (declarationKind === 'assertion') {
+  if (declarationKind === 'assertion' || declarationKind === 'constraint') {
     return unique([
       ...symbols.filter(symbol => symbol.kind === 'fluent' || symbol.kind === 'assertion' || symbol.kind === 'variable').map(symbolItem),
       ...actions, ...['TRUE', 'FALSE', 'forall', 'exists'].map(keyword),
@@ -263,7 +264,7 @@ export function completion(analysis: ReadySourceAnalysis, position: Position): r
     if (argumentContext || localStateIndex) return unique(expressionSymbols.map(symbolItem));
     return unique([...expressionSymbols.map(symbolItem), ...ranges.map(symbolItem), ...sets.map(symbolItem), ...actions]);
   }
-  if (unmatchedBefore(analysis, offset, '{') || previous?.text === '{' || declarationKind === 'set') {
+  if (unmatchedBefore(analysis, offset, '{') || previous?.text === '{' || declarationKind === 'set' || declarationKind === 'menu') {
     return unique([...actions, ...sets.map(symbolItem)]);
   }
   if (compositeContext && !argumentContext && previous && ['=', '||'].includes(previous.text) && !staticCondition) {
@@ -296,7 +297,7 @@ export function completion(analysis: ReadySourceAnalysis, position: Position): r
   if (!containing && !unmatchedBefore(analysis, offset, '(') && !unmatchedBefore(analysis, offset, '{')
     && (!previous || previous.text === '.' || emptyLine)) {
     return unique([
-      ...['const', 'range', 'set', 'progress', 'fluent', 'assert', 'minimal', 'deterministic', 'property', 'compose'].map(keyword),
+      ...['const', 'range', 'set', 'progress', 'fluent', 'assert', 'menu', 'animation', 'constraint', 'import', 'minimal', 'deterministic', 'property', 'compose'].map(keyword),
       item('||', 'keyword', 'Parallel composition', 'Introduces a parallel composition declaration.'),
     ]);
   }

@@ -4,7 +4,7 @@
 - **Date:** 2026-12-08
 - **Decision ticket:** [Agree on first-release acceptance gates](https://github.com/davprs/ltsa.ts/issues/11)
 - **Parent map:** [Define the first release of LTSA for the web](https://github.com/davprs/ltsa.ts/issues/1)
-- **Related decisions:** [ADR 0001](0001-first-release-fsp-language-coverage.md), [ADR 0002](0002-lts-graph-operations-traversal-and-visualization.md), [ADR 0003](0003-verification-checks-and-witnesses.md), [ADR 0004](0004-standalone-typescript-engine-contract.md), [ADR 0005](0005-first-release-fsp-language-server-capabilities.md), [ADR 0006](0006-browser-runtime-and-frontend-stack.md), [ADR 0007](0007-example-to-workbench-journey.md)
+- **Related decisions:** [ADR 0001](0001-first-release-fsp-language-coverage.md), [ADR 0002](0002-lts-graph-operations-traversal-and-visualization.md), [ADR 0003](0003-verification-checks-and-witnesses.md), [ADR 0004](0004-standalone-typescript-engine-contract.md), [ADR 0005](0005-first-release-fsp-language-server-capabilities.md), [ADR 0006](0006-browser-runtime-and-frontend-stack.md), [ADR 0007](0007-example-to-workbench-journey.md), [ADR 0009](0009-complete-fsp-and-editor-scope.md)
 - **Evidence:** [First-release acceptance evidence baseline](../research/release-acceptance-baseline.md)
 
 ## Context
@@ -23,9 +23,9 @@ Known accepted-ADR gaps block release unless the scope is explicitly revised thr
 
 ### 2. Complete, strict compatibility accounting
 
-The versioned manifest classifies **98/98 classic files and 100% of discovered targets**. The historical **197 comparisons** are a non-shrinking baseline: 178 classic targets, seven MTSA targets, and 12 deep operations. Guided examples and all new ADR conformance fixtures are added. Removing or relocating a baseline entry requires a documented manifest rationale and cannot be used to filter difficult cases to green.
+The versioned manifest classifies **98/98 classic files and 100% of discovered targets**. The historical **197 comparisons** are a non-shrinking baseline: 178 classic targets, seven MTSA targets, and 12 deep operations. Guided examples and all new ADR conformance fixtures are added. The current guided-fixture manifest contributes 21 graph comparisons, making the complete discovered census **218 comparisons**. Removing or relocating a baseline entry requires a documented manifest rationale and cannot be used to filter difficult cases to green.
 
-Every entry has exactly one observed outcome: semantic match, expected unsupported, expected extended resource limit, semantic mismatch, unexpected unsupported, reference error, or unclassified failure. The release requires:
+Every entry has exactly one observed outcome: semantic match, expected unsupported, expected extended resource limit, source-hashed deliberate semantic difference, semantic mismatch, unexpected unsupported, reference error, or unclassified failure. A deliberate difference is limited to an explicitly documented oracle/ADR conflict, is excluded from the semantic-match numerator, and fails closed if its pinned source or observed graph counts change. The release requires:
 
 - zero semantic mismatches, reference errors, unexpected unsupported results, unclassified entries, and silently skipped targets;
 - zero resource limits in the release-core corpus;
@@ -91,8 +91,8 @@ Initial release bounds are:
 
 | Area | Required bound |
 |---|---|
-| Standalone engine defaults | 500,000 generated states, 500,000 transitions, and 500,000 tableau states per operation. These are defensive ceilings, not measured capacity promises. |
-| Browser analysis profile | Displayed/default 100,000 states and 500,000 transitions per graph operation, including tableau exploration. Overrides are explicit and included in result provenance. |
+| Standalone engine defaults | 500,000 generated states, 500,000 transitions, and 500,000 tableau states per operation, with an independent 10,000,000-work-step defensive ceiling. These are defensive ceilings, not measured capacity promises. |
+| Browser analysis profile | Displayed/default 100,000 states and 500,000 transitions per graph operation, including tableau exploration, plus the same independent 10,000,000-work-step ceiling. Transition and work limits are not derived from one another. Overrides are explicit and included in result provenance. |
 | Recursive instantiation | Active depth/size 256, then a structured diagnostic. |
 | Range expansion | At most 1,000,000 generated values, defined by `end - start + 1`; the current inclusive-span ambiguity is corrected. |
 | Java oracle | At most 100,000 states/500,000 transitions, 1 GiB heap, and 120 seconds per case with consistent inclusive boundaries. |
@@ -169,6 +169,8 @@ Fresh development evidence was collected at code revision `732c54c8d74b2d9be1379
 | `npm run test:package` | The actual tarball passed isolated strict TypeScript and Node ESM consumers under current LTS **Node 24.23.0** and previous LTS **Node 22.23.5**, plus an offline `file://` Chrome Blob Worker consumer in each run. | Verifies root declarations, rejected internal imports, deterministic model reuse, all check families, independently validated witnesses, synchronized animation after component-only/composition-limited compilation, snapshots, exports, limits, cancellation, and atomicity. The Worker has no DOM or Java and runs with network/dynamic-script APIs disabled; its bundle contains the installed package and consumer adapter, not repository `src` or prototype code. This is one engine Worker acceptance fixture, not the production two-Worker architecture. |
 | `npm run test:web` | 9/9 Chrome workflows passed. | Remains main-thread prototype evidence only; it does not satisfy the production Pages, Svelte/LSP, accessibility, rendering-quality, or lifecycle gates. |
 | `LTSA_DOCKER=1 npm run test:compat` | **149 semantic matches, 44 expected unsupported, 4 reference-budget limits, 0 mismatches, and 0 reference errors across 197 comparisons.** | Expected unsupported entries remain explicit deferred valid-`menu` cases and are not semantic passes. The four limits are `chapter11_lts/AbstractPrimes.lts:APRIMES` (graph), `chapter13_lts/readwritepriorimpl.lts:RWPRIORMON` (graph), `chapter9_lts/GolfClubBounded.lts:GOLFCLUB` (graph), and `chapter9_lts/GolfClubBounded.lts:ProgressCheck` (graph); they are excluded from the match numerator and are not release-core waivers. The current runner still does not by itself establish every fresh-JVM, per-source-hash, and strict-release-manifest requirement above. |
+
+Subsequent strict-accounting work merged the 21 formerly separate deferred/guided cases into the same pinned-Docker, fresh-JVM, 120-second-per-case JSON census. A focused guided-only smoke produced 21 semantic matches with all 218 identities discovered and `completeCensus: false`; it is not a refreshed full-census result. The remaining full command and report requirements are recorded in [strict compatibility accounting](../research/compatibility-strict-accounting.md).
 
 The engine deliberately minimizes by weak bisimulation while retaining exact `normal`/`end`/`error` state-kind observations. It does not reproduce classic's documented lossy minimization behavior; the independent branching discrepancy remains recorded in the [classic Java reference baseline](../research/classic-java-ltsa-reference-baseline.md). Aggregate zero-mismatch accounting must not hide either that semantic difference or the explicitly unsupported and resource-limited entries.
 
