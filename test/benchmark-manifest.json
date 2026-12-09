@@ -1,7 +1,7 @@
 {
   "schema": "ltsa-benchmark-manifest-v1",
-  "revision": "2026-12-09-reference-linux-x64-v5",
-  "capturedAt": "2026-12-09T15:49:47.692Z",
+  "revision": "2026-12-09-reference-linux-x64-v6",
+  "capturedAt": "2026-12-09T16:58:26.603Z",
   "referenceEnvironment": {
     "operatingSystem": "linux 7.0.14-sailor.8-x86_64-4k",
     "platform": "linux",
@@ -116,11 +116,11 @@
   "artifacts": {
     "pagesIndex": {
       "file": "dist-pages/index.html",
-      "sha256": "02845ef6c18f05a92543d7c18aafa037b09441d5d7ff200f9efaa1d27bfae71c"
+      "sha256": "401dd7d2f7d769f3058e27370526b7fb41072f80c24217f58e1a4dc1f70b661a"
     },
     "standaloneHtml": {
       "file": "dist-standalone/index.html",
-      "sha256": "c811bb9a9f6f29334c61f6adbd1ba778040d34b1c58d6fdd3a6d3c0a35840e3c"
+      "sha256": "d811d72006950aa80b927e548e658c6897ebe284eb7d0db9628510921425c771"
     },
     "nodeDistIndex": {
       "file": "dist/index.js",

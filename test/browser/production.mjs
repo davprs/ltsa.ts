@@ -740,6 +740,47 @@ test('real analysis Worker rejects malformed identities, stale handles, and corr
   });
 });
 
+test('code visibility stays available before compilation and in every Inspector view', { timeout: 90_000 }, async t => {
+  await withPage(t, browser, 'code-visibility-toggle', { url: `${server.baseUrl}#/workbench`, allowedBasePath: '/ltsa.ts/' }, async (page, session) => {
+    const waitForToggle = async label => {
+      await page.waitForFunction(expected => {
+        const button = document.querySelector('[data-testid="animation-workspace-toggle"]');
+        return button && button.textContent.trim() === expected && !button.disabled && button.getClientRects().length > 0;
+      }, {}, label);
+    };
+    const cycle = async () => {
+      await waitForToggle('Hide code');
+      await clickControl(page, /^Hide code$/, '[data-testid="animation-workspace-toggle"]');
+      await page.waitForFunction(() => document.querySelector('.workbench-grid')?.classList.contains('code-hidden')
+        && document.querySelector('.source-panel')?.getClientRects().length === 0);
+      await waitForToggle('Show code');
+      assert.equal(await page.$eval('[data-testid="animation-workspace-toggle"]', button => button.getAttribute('aria-pressed')), 'true');
+      await clickControl(page, /^Show code$/, '[data-testid="animation-workspace-toggle"]');
+      await page.waitForFunction(() => !document.querySelector('.workbench-grid')?.classList.contains('code-hidden')
+        && document.querySelector('.source-panel')?.getClientRects().length > 0);
+      await waitForToggle('Hide code');
+    };
+
+    await cycle();
+    await selectInspector(page, 'checks');
+    await cycle();
+    await selectInspector(page, 'exports');
+    await cycle();
+    await selectInspector(page, 'graph');
+    await setSource(page, MINIMAL_SOURCE);
+    await session.setAnalysisDelay(750);
+    await clickControl(page, /^Compile$/);
+    await page.waitForSelector('[data-testid="cancel-analysis"]');
+    await cycle();
+    await page.waitForFunction(() => /^Compiled CHOICE: 3 states and 4 transitions\./.test(document.querySelector('.analysis-notice')?.textContent ?? '')
+      && document.querySelector('#inspector-panel > .trace-controls')
+      && document.querySelector('.runtime-badge[data-state]')?.getAttribute('data-state') === 'ready');
+    await session.setAnalysisDelay(0);
+    await cycle();
+    await runAxe(session, 'code-visibility-toggle');
+  });
+});
+
 test('component animation supports an aligned, code-free workspace at an inconclusive composition limit', { timeout: 90_000 }, async t => {
   await withPage(t, browser, 'animation-limit', { url: `${server.baseUrl}#/workbench?example=animation-budget&lesson=animation`, allowedBasePath: '/ltsa.ts/' }, async (page, session) => {
     assert.equal(await page.$eval('[data-testid="example-select"]', select => select.value), 'animation-budget');
