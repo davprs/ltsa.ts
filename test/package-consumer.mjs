@@ -24,6 +24,8 @@ const acceptance = String.raw`
     validateGraphDocument, validateWitness,
   } from 'ltsa.ts';
   import type { Lts } from 'ltsa.ts';
+  import { FspLanguageService, LanguageError } from 'ltsa.ts/language';
+  import type { DiagnosticReport, VersionedLanguageResult } from 'ltsa.ts/language';
 
   function ensure(condition: unknown, message: string): asserts condition {
     if (!condition) throw new Error(message);
@@ -61,7 +63,51 @@ const acceptance = String.raw`
     return { ...mapped, id: identifyGraph(mapped) };
   }
 
+  function runLanguageAcceptance() {
+    const uri = 'file:///packed.fsp';
+    const language = new FspLanguageService();
+    const opened: VersionedLanguageResult<DiagnosticReport> = language.open(uri, '// 😀\r\nP = (a -> P).\r\n', 4);
+    ensure(opened.value.status === 'ready', 'Packed language analysis was unavailable');
+    ensure(language.diagnostics(uri).value.diagnostics.length === 0, 'Packed language analysis reported false errors');
+    const definition = language.definition(uri, { line: 1, character: 10 });
+    ensure(definition.value.length === 1, 'Packed definition lookup failed');
+    ensure(definition.value[0].range.start.line === 1 && definition.value[0].range.start.character === 0,
+      'Packed UTF-16 definition range was incorrect');
+    const references = language.references(uri, { line: 1, character: 10 }, true);
+    ensure(references.value.length === 2, 'Packed semantic references failed');
+    ensure(language.hover(uri, { line: 1, character: 10 }).value?.contents.value.includes('state P'),
+      'Packed hover failed');
+    const outline = language.documentSymbols(uri);
+    ensure(outline.value[0]?.name === 'P' && outline.value[0].children?.[0]?.name === 'P',
+      'Packed document symbols failed');
+    const actions = language.completion(uri, { line: 1, character: 5 }).value.map(item => item.label);
+    ensure(actions.includes('a') && actions.includes('when') && !actions.includes('menu') && !actions.includes('tau'),
+      'Packed completion was not supported-only and contextual');
+
+    const otherUri = 'file:///other.fsp';
+    const other = language.open(otherUri, 'P = (b -> MISSING).', 1);
+    ensure(other.value.diagnostics.length === 1 && language.diagnostics(uri).value.diagnostics.length === 0,
+      'Packed documents were not independent');
+    language.close(otherUri);
+    const changed = language.change(uri, 'P = (b -> P).', 5);
+    ensure(changed.value.diagnostics.length === 0 && language.isCurrent(changed) && !language.isCurrent(opened),
+      'Packed language results did not clear or reject stale diagnostics');
+    const closed = language.close(uri);
+    ensure(language.isCurrent(closed), 'Packed close result was not current');
+    const reopened = language.open(uri, 'P = (b -> P).', 1);
+    ensure(reopened.incarnation !== opened.incarnation && !language.isCurrent(closed),
+      'Packed close/reopen reused a stale document incarnation');
+    language.dispose();
+    let disposed = false;
+    try { language.diagnostics(uri); } catch (error) {
+      disposed = error instanceof LanguageError && error.code === 'disposed';
+    }
+    ensure(disposed, 'Packed language disposal did not produce a structured error');
+    return { references: references.value.length, independentDocuments: 2, utf16: true, lifecycle: true };
+  }
+
   export function runAcceptance() {
+    const language = runLanguageAcceptance();
     const source = [
       'P = (a -> Q | a -> R | spin -> P), Q = (b -> Q), R = (b -> STOP) \\ {spin}.',
       'progress B = {b}',
@@ -168,6 +214,7 @@ const acceptance = String.raw`
       progressWitnesses,
       validatedWitnesses: 4 + progressWitnesses,
       componentAnimationOutcomes: 2,
+      language,
       deterministic: true,
     };
   }
@@ -181,6 +228,8 @@ try {
   const tarball = path.join(temporary, packed[0].filename);
   assert.ok(packed[0].files.some(file => file.path === 'dist/index.js'));
   assert.ok(packed[0].files.some(file => file.path === 'dist/index.d.ts'));
+  assert.ok(packed[0].files.some(file => file.path === 'dist/language/index.js'));
+  assert.ok(packed[0].files.some(file => file.path === 'dist/language/index.d.ts'));
   assert.ok(!packed[0].files.some(file => /(^|\/)(src|prototype)\//.test(file.path)), 'package leaks source/prototype files');
 
   const consumer = path.join(temporary, 'consumer');
@@ -201,7 +250,12 @@ try {
   await writeFile(path.join(consumer, 'internal-access.ts'), `
     // @ts-expect-error Parser and assertion internals must not be supported root exports.
     import type { Assertion, Program } from 'ltsa.ts';
-    export type InternalAccessIsRejected = Assertion | Program;
+    // @ts-expect-error Language services must use their explicit subpath, not the ADR 0004 engine root.
+    import { FspLanguageService } from 'ltsa.ts';
+    // @ts-expect-error Binder internals are not public language-package exports.
+    import type { SourceAnalysis } from 'ltsa.ts/language';
+    export type InternalAccessIsRejected = Assertion | Program | SourceAnalysis;
+    export const LanguageInternalAccessIsRejected: typeof FspLanguageService | undefined = undefined;
   `, { flag: 'wx' });
   await writeFile(path.join(consumer, 'worker-entry.ts'), `
     import { runAcceptance } from './acceptance';
@@ -236,6 +290,7 @@ try {
   });
   const inputs = Object.keys(bundle.metafile.inputs);
   assert.ok(inputs.some(input => input.includes('node_modules/ltsa.ts/dist/index.js')), 'Worker did not bundle the installed package');
+  assert.ok(inputs.some(input => input.includes('node_modules/ltsa.ts/dist/language/index.js')), 'Worker did not bundle the installed language subpath');
   assert.ok(inputs.every(input => !/(^|\/)(src|prototype)\//.test(input)), `Worker bundled non-package code: ${inputs.join(', ')}`);
   const workerSource = bundle.outputFiles[0].text.replaceAll('</script', '<\\/script');
   const html = `<!doctype html>
@@ -278,6 +333,7 @@ try {
   assert.equal(outcome.summary.deterministic, true);
   assert.ok(outcome.summary.validatedWitnesses >= 5);
   assert.equal(outcome.summary.componentAnimationOutcomes, 2);
+  assert.deepEqual(outcome.summary.language, { references: 2, independentDocuments: 2, utf16: true, lifecycle: true });
   assert.deepEqual(errors, [], 'packed Worker threw browser exceptions');
   assert.deepEqual(remoteRequests, [], 'packed Worker required network resources');
   await browser.close();

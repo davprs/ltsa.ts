@@ -32,6 +32,26 @@ Transformations return new graphs. Keep `result.lts` if you need to restore the 
 | `checkStarvation(lts, actions)` | A reachable infinite run avoiding the requested actions, without assuming fairness |
 | `checkAssertion(lts, result.assertions.NAME)` | An FLTL verdict and, for a violation, a counterexample prefix and cycle; fair choice is on by default and can be disabled with `{ fairChoice: false }` |
 
+## FSP language services
+
+The environment-neutral editor core is available separately from the engine root:
+
+```ts
+import { FspLanguageService } from 'ltsa.ts/language';
+
+const language = new FspLanguageService();
+const opened = language.open('file:///example.fsp', 'P = (a -> P).', 1);
+console.log(opened.value.diagnostics);
+
+const hover = language.hover('file:///example.fsp', { line: 0, character: 10 });
+const changed = language.change('file:///example.fsp', 'P = (b -> P).', 2);
+console.log(language.isCurrent(opened), language.isCurrent(changed)); // false, true
+```
+
+`FspLanguageService` keeps named documents independent and provides recovering whole-document diagnostics, supported-only completion, hover, definition, semantic references, and document symbols. Positions are zero-based UTF-16, changes replace the complete document with a newer version, and every result carries its document incarnation and service generation for stale-result rejection. Close documents when they are removed and dispose the service when its lifecycle ends.
+
+Language analysis uses the shared FSP parser and static expression semantics; it never composes a graph or runs a verification check. This package is the reusable language core, not yet an LSP transport or editor integration.
+
 ## Browser workbench
 
 Build the standalone homepage, FSP guide, and interactive workbench with Node.js 24:
