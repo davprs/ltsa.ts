@@ -301,6 +301,9 @@ test('graph transformations, independent traversal, stable overlays, and semanti
       .some(button => button.textContent.trim() === 'Exit full screen' && button.getClientRects().length > 0));
     await clickControl(page, /^Exit full screen$/, '.graph-renderer .viewport-controls button');
     await page.waitForFunction(() => document.fullscreenElement === null);
+    // Chrome clears fullscreenElement before fullscreenchange updates Svelte's control label.
+    await page.waitForFunction(() => [...document.querySelectorAll('.graph-renderer .viewport-controls button')]
+      .some(button => button.textContent.trim() === 'Full screen' && !button.disabled && button.getClientRects().length > 0));
     assert.equal(await page.$eval('.graph-renderer', graph => graph.getAttribute('data-layout-revision')), original.layoutRevision,
       'fullscreen exit must not rerun Dagre');
     await page.$eval('.graph-renderer', graph => {
