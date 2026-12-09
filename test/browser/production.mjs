@@ -53,6 +53,53 @@ const MINIMAL_SOURCE = `CHOICE = (left -> LEFT
          |right -> RIGHT),
 LEFT = (pulse -> CHOICE),
 RIGHT = (pulse -> CHOICE).`;
+const COFFEE_MACHINE_SOURCE = `const MAX_STEPS = 3
+const NUM_BEV = 2
+const MAX_SUGAR_LEVEL = 3
+const COFFEE = 1
+const TEA = 2
+
+range RANGE_STEPS = 1..MAX_STEPS
+range BEVERAGES = 1..NUM_BEV
+range SUGAR_LEVELS = 0..MAX_SUGAR_LEVEL
+
+COFFEE_MACHINE = IDLE[1],
+IDLE[sl:SUGAR_LEVELS] =
+  (when sl > 0 dec_sugar -> IDLE[sl-1]
+  |when sl < MAX_SUGAR_LEVEL inc_sugar -> IDLE[sl+1]
+  |read_sugar_level[sl] -> IDLE[sl]
+  |coffee_button_pressed -> MAKING[COFFEE][1]
+  |tea_button_pressed -> MAKING[TEA][1]
+  |failure -> ERROR),
+MAKING[bev:BEVERAGES][i:RANGE_STEPS] =
+  (when i < MAX_STEPS step -> MAKING[bev][i+1]
+  |when i == MAX_STEPS step -> RELEASE[bev]
+  |failure -> ERROR),
+RELEASE[bev:BEVERAGES] =
+  (output[bev] -> grab -> IDLE[1]
+  |failure -> ERROR).
+
+USER_COFFEE =
+  (want_coffee -> acquire -> READ_SUGAR_LEVEL),
+READ_SUGAR_LEVEL =
+  (read_sugar_level[sl:SUGAR_LEVELS] -> DECREASE_SUGAR[sl]),
+DECREASE_SUGAR[sl:SUGAR_LEVELS] =
+  (when sl > 0 dec_sugar -> READ_SUGAR_LEVEL
+  |when sl == 0 coffee_button_pressed -> grab -> release -> drink -> USER_COFFEE) +{inc_sugar,tea_button_pressed,output[TEA]}.
+
+USER_TEA =
+  (want_tea -> acquire -> READ_SUGAR_LEVEL),
+READ_SUGAR_LEVEL =
+  (read_sugar_level[sl:SUGAR_LEVELS] -> INCREASE_SUGAR[sl]),
+INCREASE_SUGAR[sl:SUGAR_LEVELS] =
+  (when sl < MAX_SUGAR_LEVEL inc_sugar -> READ_SUGAR_LEVEL
+  |when sl == MAX_SUGAR_LEVEL tea_button_pressed -> grab -> release -> drink -> USER_TEA) +{coffee_button_pressed,output[COFFEE]}.
+
+LOCK = (acquire -> release -> LOCK).
+
+||USERS = (a:USER_COFFEE || b:USER_TEA).
+
+||COFFEE_MACHINE_AND_USERS = (USERS || {a,b}::LOCK || {a,b}::COFFEE_MACHINE)/{step/{a,b}.step}.`;
 
 let browser;
 let server;
@@ -691,6 +738,51 @@ test('component animation remains available at an inconclusive composition limit
     await clickControl(page, /^Reset$/, '.animation-controls button');
     await waitForTrace(page, 0, 0, '.animation-controls');
     await runAxe(session, 'synchronized-animation');
+  });
+});
+
+test('automatic target discovery leads to the fully synchronized coffee-machine composition', { timeout: 90_000 }, async t => {
+  await withPage(t, browser, 'target-discovery-synchronization', { url: `${server.baseUrl}#/workbench`, allowedBasePath: '/ltsa.ts/' }, async page => {
+    const labels = scope => page.$$eval(`${scope} .action-list button code`, elements => elements.map(element => element.textContent));
+    const setTarget = async target => {
+      await page.$eval('[data-testid="target-input"]', (input, value) => {
+        input.value = value;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }, target);
+    };
+    await compileModel(page, { source: COFFEE_MACHINE_SOURCE, states: 100, transitions: 260, target: 'USERS' });
+    assert.match(await page.$eval('.analysis-notice', notice => notice.textContent), /Automatic selection uses the first composition/);
+    assert.match(await page.$eval('#target-help', help => help.textContent), /discovered targets/);
+    const discovered = await page.$$eval('#available-targets option', options => options.map(option => option.value));
+    assert.ok(discovered.includes('USERS'));
+    assert.ok(discovered.includes('COFFEE_MACHINE_AND_USERS'));
+
+    await setTarget('COFFEE_MACHINE_AND_USERS');
+    await compileModel(page, { states: 118, transitions: 468, target: 'COFFEE_MACHINE_AND_USERS' });
+    for (const [user, want] of [['a', 'a.want_coffee'], ['b', 'b.want_tea']]) {
+      const other = user === 'a' ? 'b' : 'a';
+      await clickAction(page, want);
+      await clickAction(page, `${user}.acquire`);
+      const eligible = await labels('#inspector-panel > .trace-controls');
+      assert.ok(!eligible.includes(`${other}.acquire`), `${other}.acquire must wait for the held lock`);
+      assert.deepEqual(eligible.filter(action => action.startsWith(`${user}.read_sugar_level.`)), [`${user}.read_sugar_level.1`]);
+      await clickControl(page, /^Reset$/, '#inspector-panel > .trace-controls button');
+      await waitForTrace(page, 0, 0);
+    }
+
+    await selectInspector(page, 'animation');
+    await clickControl(page, /^Start synchronized animation$/);
+    await page.waitForSelector('.animation-controls');
+    for (const [user, want] of [['a', 'a.want_coffee'], ['b', 'b.want_tea']]) {
+      const other = user === 'a' ? 'b' : 'a';
+      await clickAction(page, want, '.animation-controls');
+      await clickAction(page, `${user}.acquire`, '.animation-controls');
+      const eligible = await labels('.animation-controls');
+      assert.ok(!eligible.includes(`${other}.acquire`), `${other}.acquire must wait for the held component lock`);
+      assert.deepEqual(eligible.filter(action => action.startsWith(`${user}.read_sugar_level.`)), [`${user}.read_sugar_level.1`]);
+      await clickControl(page, /^Reset$/, '.animation-controls button');
+      await waitForTrace(page, 0, 0, '.animation-controls');
+    }
   });
 });
 

@@ -248,6 +248,7 @@
   async function compileModel(componentOnly = false): Promise<void> {
     if (!initialized || analysisBusy || pendingExample) return;
     editor?.sync();
+    const automaticTarget = selectedTarget === '';
     const options = { componentOnly, ...(activeExample?.expectedResult.compileOptions ?? {}) };
     const retired = retiredModels;
     retiredModels = [];
@@ -270,6 +271,9 @@
       : result.composition.kind === 'inconclusive'
         ? 'Composition is inconclusive within the configured limit. Component animation remains available; no partial graph is shown.'
         : 'Components compiled without exhaustive composition.';
+    if (automaticTarget && result.model.targets.length > 1) {
+      analysisNotice += ' Automatic selection uses the first composition; choose another discovered target in the Target field if needed.';
+    }
     if (result.original) await createTraversal('original', result.original);
   }
   async function createTraversal(kind: GraphKind, graph: Lts): Promise<void> {
@@ -492,7 +496,7 @@
   {:else}
     <section class="workbench-toolbar panel" aria-label="Source and analysis commands">
       <label>Example<select data-testid="example-select" value={activeExample?.id ?? ''} on:change={event => selectExample(event.currentTarget.value)}><option value="">Custom source</option>{#each EXAMPLES as example}<option value={example.id}>{example.step ? `${example.step}. ` : ''}{example.title}</option>{/each}</select></label>
-      <label>Target<input data-testid="target-input" value={selectedTarget} on:input={event => targetChanged(event.currentTarget.value)} placeholder="Automatic" spellcheck="false" /></label>
+      <label>Target<input data-testid="target-input" value={selectedTarget} on:input={event => targetChanged(event.currentTarget.value)} placeholder="Automatic: first composition" spellcheck="false" list="available-targets" aria-describedby="target-help" /><datalist id="available-targets">{#each compiled?.model.targets ?? [] as availableTarget}<option value={availableTarget}></option>{/each}</datalist><small id="target-help" class="field-hint">{compiled ? `${compiled.model.targets.length} discovered targets` : selectedTarget ? 'Explicit target' : 'Automatic selects the first composition'}</small></label>
       <label class="model-name">Model name<input value={modelName} maxlength="80" on:input={event => nameChanged(event.currentTarget.value)} /></label>
       <div class="toolbar-actions"><button class="button button-primary" data-testid="compile" disabled={analysisBusy} on:click={() => compileModel()}><Icon name="play" size={15} /> Compile</button><button class="button" disabled={analysisBusy} on:click={() => compileModel(true)} title="Retain component graphs without exhaustive composition">Components only</button>{#if analysisBusy}<button class="button button-amber" data-testid="cancel-analysis" on:click={cancelAnalysis}>Cancel analysis</button>{/if}</div>
       <div class="toolbar-actions"><button class="button button-small" on:click={() => sourceInput.click()}><Icon name="upload" size={13} /> Import</button><button class="button button-small" on:click={() => downloadText(`${safeFileStem(modelName)}.fsp`, source)}><Icon name="download" size={13} /> Export source</button><button class="button button-small" on:click={() => openModal('models')}>Models</button><button class="button button-small" on:click={() => openModal('imports')}>Imports ({Object.keys(imports).length})</button></div>

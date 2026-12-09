@@ -238,6 +238,7 @@ main { flex: 1; outline: none; }
 .workbench-toolbar select { max-width: 210px; }
 .workbench-toolbar input { width: 135px; }
 .workbench-toolbar .model-name input { width: 180px; }
+.workbench-toolbar .field-hint { color: var(--muted); font: 9px var(--body); text-transform: none; }
 .toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .save-line { min-height: 31px; padding: 6px 3px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; color: var(--muted); font-size: 10px; }
 .save-line > span:first-child { color: var(--teal); font-weight: 600; }
