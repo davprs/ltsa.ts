@@ -624,6 +624,9 @@ function main() {
 
     const selectedMtsa = entries.some(entry => entry.mtsa);
     const selectedGuided = entries.some(entry => entry.corpus === 'guided');
+    // Docker creates a missing bind-mount source as root. Create it as the runner first so
+    // materializeSource can download the hash-pinned MTSA fixtures on a clean checkout.
+    if (selectedMtsa) mkdirSync(mtsaCache, { recursive: true });
     const container = ['run', '--rm', '--network=none', '--user', `${process.getuid()}:${process.getgid()}`,
       '-v', `${cached}:/ltsa:ro`, '-v', `${classes}:/classes`, '-v', `${referenceDir}:/bridge:ro`];
     if (selectedMtsa) container.push('-v', `${mtsaCache}:/mtsa:ro`);
