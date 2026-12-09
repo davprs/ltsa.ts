@@ -58,6 +58,7 @@
   let snapshots: Partial<Record<GraphKind, TraversalSnapshot>> = {};
   let animationSession: string | null = null;
   let animationSnapshot: AnimationSnapshot | null = null;
+  let codeHidden = false;
   let inspector: Inspector = 'graph';
   let checkKind: 'safety' | 'progress' | 'assertion' | 'internal' | 'avoidance' = 'safety';
   let assertionName = '';
@@ -85,6 +86,7 @@
 
   $: currentGraph = graphs[graphKind] ?? null;
   $: currentSnapshot = snapshots[graphKind] ?? null;
+  $: animationFocus = codeHidden && inspector === 'graph' && visualization === 'components';
   $: targetOptions = selectedTarget && !availableTargets.includes(selectedTarget)
     ? [...availableTargets, selectedTarget] : availableTargets;
   $: analysisBusy = analysisStatus.state === 'busy' || analysisStatus.state === 'cancelling';
@@ -231,6 +233,7 @@
     compiled = null;
     graphs = {};
     visualization = 'composed';
+    codeHidden = false;
     sessionIds = {};
     snapshots = {};
     animationSession = null;
@@ -309,6 +312,7 @@
     if (!compiled) return;
     inspector = 'graph';
     visualization = 'composed';
+    codeHidden = false;
     witnessTransitions = [];
     if (!graphs[kind]) {
       const operation = kind === 'minimized' ? 'graph.minimize' : 'graph.determinize';
@@ -327,9 +331,14 @@
     if (result) snapshots = { ...snapshots, [graphKind]: result as TraversalSnapshot };
     if (operation === 'traversal.reset') witnessTransitions = [];
   }
+  function selectInspectorView(value: Inspector): void {
+    if (value !== inspector) codeHidden = false;
+    inspector = value;
+  }
   function selectVisualization(value: GraphVisualization): void {
     inspector = 'graph';
     visualization = value;
+    if (value !== 'components') codeHidden = false;
     if (value === 'components') witnessTransitions = [];
   }
   async function startAnimation(): Promise<void> {
@@ -400,7 +409,7 @@
     const current = INSPECTORS.indexOf(inspector);
     const next = event.key === 'Home' ? 0 : event.key === 'End' ? INSPECTORS.length - 1
       : (current + (event.key === 'ArrowRight' ? 1 : -1) + INSPECTORS.length) % INSPECTORS.length;
-    inspector = INSPECTORS[next];
+    selectInspectorView(INSPECTORS[next]);
     void tick().then(() => document.getElementById(`inspector-tab-${inspector}`)?.focus());
   }
   function trapFocus(event: KeyboardEvent): void {
@@ -534,8 +543,8 @@
     <div class="save-line"><span data-testid="save-status">{saveState?.status ?? 'Local save unavailable'}{saveState?.pending ? '…' : ''}</span>{#if saveState?.statusDetail}<span class="save-error">{saveState.statusDetail.message}</span>{/if}{#if persistence?.snapshot().active}{@const active = persistence.snapshot().active!}{#if exampleProvenanceLabel(active)}<span>{exampleProvenanceLabel(active)}</span>{/if}{/if}<button class="text-button" on:click={saveNow}>Save now</button></div>
     {#if saveState?.status === 'Save conflict'}<div class="conflict-actions"><button class="button button-small" on:click={() => applyPersistence(persistence.saveAsCopy(`${modelName} copy`))}>Save this version as a copy</button><button class="button button-small" on:click={() => applyPersistence(persistence.reloadStored())}>Reload stored version</button></div>{/if}
 
-    <div class="workbench-grid">
-      <section class="panel source-panel" aria-labelledby="source-heading">
+    <div class="workbench-grid" class:animation-focus={animationFocus}>
+      <section id="source-panel" class="panel source-panel" aria-labelledby="source-heading">
         <header class="panel-header"><div><p class="eyebrow">Source of truth</p><h2 id="source-heading">{modelName || 'Untitled model'}</h2></div><span class="revision">Revision {revision}</span></header>
         <div class="editor-commands" aria-label="Language tools"><button class="button button-small" on:click={() => editor.run(formatDocument)}>Format</button><button class="button button-small" on:click={() => editor.run(renameSymbol)}>Rename</button><button class="button button-small" on:click={loadCodeActions}>Code actions</button><button class="button button-small" on:click={loadOutline}>Outline</button><button class="button button-small" on:click={workspaceSymbols}>Workspace symbols</button><button class="button button-small" on:click={() => editor.restart()}>Restart language</button></div>
         {#key documentUri}<EditorPane bind:this={editor} uri={documentUri} {source} workerFactory={languageWorkerFactory} onChange={sourceChanged} onReady={() => { void restoreLanguageImports(); }} />{/key}
@@ -544,8 +553,8 @@
       </section>
 
       <section class="panel inspector-panel" aria-labelledby="inspector-heading">
-        <header class="panel-header inspector-header"><div><p class="eyebrow">Explicit analysis</p><h2 id="inspector-heading">Inspector</h2></div><button class="button button-small button-quiet" on:click={restartAnalysis}><Icon name="refresh" size={13} /> Restart analysis</button></header>
-        <div class="inspector-tabs" role="tablist" aria-label="Inspector views" tabindex="-1" on:keydown={inspectorKeydown}>{#each INSPECTORS as tab}<button id={`inspector-tab-${tab}`} role="tab" aria-controls="inspector-panel" aria-selected={inspector === tab} tabindex={inspector === tab ? 0 : -1} on:click={() => inspector = tab}>{tab === 'graph' ? 'Graph & trace' : tab === 'checks' ? 'Checks' : 'Exports'}</button>{/each}</div>
+        <header class="panel-header inspector-header"><div><p class="eyebrow">Explicit analysis</p><h2 id="inspector-heading">Inspector</h2></div><div class="inspector-actions">{#if inspector === 'graph' && visualization === 'components'}<button class="button button-small" data-testid="animation-workspace-toggle" aria-pressed={animationFocus} aria-controls="source-panel" title={animationFocus ? 'Restore the source editor beside the Inspector' : 'Hide the source editor and expand component animation'} on:click={() => codeHidden = !codeHidden}><Icon name="code" size={13} /> {animationFocus ? 'Show code' : 'Hide code'}</button>{/if}<button class="button button-small button-quiet" on:click={restartAnalysis}><Icon name="refresh" size={13} /> Restart analysis</button></div></header>
+        <div class="inspector-tabs" role="tablist" aria-label="Inspector views" tabindex="-1" on:keydown={inspectorKeydown}>{#each INSPECTORS as tab}<button id={`inspector-tab-${tab}`} role="tab" aria-controls="inspector-panel" aria-selected={inspector === tab} tabindex={inspector === tab ? 0 : -1} on:click={() => selectInspectorView(tab)}>{tab === 'graph' ? 'Graph & trace' : tab === 'checks' ? 'Checks' : 'Exports'}</button>{/each}</div>
         <p class="analysis-notice" aria-live="polite">{analysisNotice}</p>
 
         <div id="inspector-panel" role="tabpanel" aria-labelledby={`inspector-tab-${inspector}`} tabindex="0">
@@ -564,7 +573,7 @@
                 <p>Source declarations and relation mappings are preserved exactly; SceneBeans rendering is not simulated.</p>
               </section>
             {/if}
-            {#if !compiled}<div class="inspector-empty"><strong>Compile components first</strong><p>Manual synchronized animation does not require a completed composition.</p></div>{:else}{#if !animationSnapshot}<div class="inspector-empty"><p>{compiled.model.components.length} component graph{compiled.model.components.length === 1 ? '' : 's'} retained for {compiled.model.target}.</p><button class="button button-primary" data-testid="start-animation" disabled={analysisBusy} on:click={startAnimation}><Icon name="play" size={14} /> Start synchronized animation</button></div>{:else}<div class="component-graphs">{#each compiled.model.components as component, index}<GraphView graph={component} overlays={{ currentStates: [animationSnapshot.componentStates[index]], participantStates: animationSnapshot.overlay.participatingComponents.includes(index) ? [animationSnapshot.componentStates[index]] : [] }} />{/each}</div><AnimationControls snapshot={animationSnapshot} disabled={analysisBusy} onStep={id => animationOperation('animation.step', id)} onBack={() => animationOperation('animation.back')} onForward={() => animationOperation('animation.forward')} onReset={() => animationOperation('animation.reset')} />{/if}{/if}
+            {#if !compiled}<div class="inspector-empty"><strong>Compile components first</strong><p>Manual synchronized animation does not require a completed composition.</p></div>{:else}{#if !animationSnapshot}<div class="inspector-empty"><p>{compiled.model.components.length} component graph{compiled.model.components.length === 1 ? '' : 's'} retained for {compiled.model.target}.</p><button class="button button-primary" data-testid="start-animation" disabled={analysisBusy} on:click={startAnimation}><Icon name="play" size={14} /> Start synchronized animation</button></div>{:else}<div class="animation-workspace"><div class="component-graphs">{#each compiled.model.components as component, index}<GraphView graph={component} overlays={{ currentStates: [animationSnapshot.componentStates[index]], participantStates: animationSnapshot.overlay.participatingComponents.includes(index) ? [animationSnapshot.componentStates[index]] : [] }} />{/each}</div><AnimationControls snapshot={animationSnapshot} disabled={analysisBusy} onStep={id => animationOperation('animation.step', id)} onBack={() => animationOperation('animation.back')} onForward={() => animationOperation('animation.forward')} onReset={() => animationOperation('animation.reset')} /></div>{/if}{/if}
           {/if}
         {:else if inspector === 'checks'}
           <div class="check-controls"><label>Check<select bind:value={checkKind}><option value="safety">Safety & deadlock</option><option value="progress">Progress</option><option value="assertion">FLTL assertion</option><option value="internal">Internal-action cycle</option><option value="avoidance">Action avoidance</option></select></label>{#if checkKind === 'assertion'}<label>Assertion<select bind:value={assertionName}>{#each compiled?.model.assertions ?? [] as assertion}<option value={assertion.name}>{assertion.name}</option>{/each}</select></label><label class="checkbox"><input type="checkbox" bind:checked={fairChoice} /> Fair Choice</label>{:else if checkKind === 'avoidance'}<label>Avoided actions<input bind:value={avoidedActions} placeholder="tau, action, …" /></label>{/if}<button class="button button-primary" data-testid="run-check" disabled={!compiled?.original || analysisBusy} on:click={runCheck}>Run check</button></div>

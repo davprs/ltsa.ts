@@ -737,7 +737,7 @@ test('real analysis Worker rejects malformed identities, stale handles, and corr
   });
 });
 
-test('component animation remains available at an inconclusive composition limit', { timeout: 90_000 }, async t => {
+test('component animation supports an aligned, code-free workspace at an inconclusive composition limit', { timeout: 90_000 }, async t => {
   await withPage(t, browser, 'animation-limit', { url: `${server.baseUrl}#/workbench?example=animation-budget&lesson=animation`, allowedBasePath: '/ltsa.ts/' }, async (page, session) => {
     assert.equal(await page.$eval('[data-testid="example-select"]', select => select.value), 'animation-budget');
     await compileModel(page, { expect: 'inconclusive' });
@@ -749,6 +749,37 @@ test('component animation remains available at an inconclusive composition limit
     await page.waitForSelector('.animation-controls');
     assert.equal(await page.$$eval('.component-states > div', components => components.length), 10);
     assert.equal(await page.$$eval('.component-graphs .graph-renderer', graphs => graphs.length), 10);
+    const layoutRevisions = await page.$$eval('.component-graphs .graph-renderer', graphs => graphs.map(graph => graph.getAttribute('data-layout-revision')));
+    const ordinaryInspectorWidth = await page.$eval('.inspector-panel', panel => panel.getBoundingClientRect().width);
+    assert.equal(await page.$eval('[data-testid="animation-workspace-toggle"]', button => button.getAttribute('aria-pressed')), 'false');
+    await clickControl(page, /^Hide code$/, '[data-testid="animation-workspace-toggle"]');
+    await page.waitForFunction(() => document.querySelector('.workbench-grid')?.classList.contains('animation-focus')
+      && document.querySelector('.source-panel')?.getClientRects().length === 0);
+    const focusedLayout = await page.evaluate(() => {
+      const bounds = selector => {
+        const rect = document.querySelector(selector).getBoundingClientRect();
+        return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height };
+      };
+      return {
+        graphs: bounds('.component-graphs'),
+        actions: bounds('.animation-controls'),
+        inspector: bounds('.inspector-panel'),
+        firstGraph: bounds('.component-graphs .graph-renderer'),
+        firstCanvas: bounds('.component-graphs .graph-canvas'),
+        viewport: innerWidth,
+        content: document.documentElement.scrollWidth,
+      };
+    });
+    assert.ok(focusedLayout.inspector.width > ordinaryInspectorWidth, 'Hide code must give the Inspector more space');
+    assert.ok(focusedLayout.actions.left >= focusedLayout.graphs.right - 1,
+      `expanded actions must be right of the graphs: ${JSON.stringify(focusedLayout)}`);
+    assert.ok(Math.abs(focusedLayout.actions.top - focusedLayout.graphs.top) <= 1,
+      `expanded graphs and actions must share the top of the workspace: ${JSON.stringify(focusedLayout)}`);
+    assert.ok(focusedLayout.firstCanvas.height >= 260 && focusedLayout.firstCanvas.bottom <= focusedLayout.firstGraph.bottom + 1,
+      `expanded grid rows must not clip component canvases: ${JSON.stringify(focusedLayout)}`);
+    assert.ok(focusedLayout.content <= focusedLayout.viewport + 1, `expanded animation overflows: ${JSON.stringify(focusedLayout)}`);
+    assert.deepEqual(await page.$$eval('.component-graphs .graph-renderer', graphs => graphs.map(graph => graph.getAttribute('data-layout-revision'))), layoutRevisions,
+      'Hide code must not rerun component Dagre layouts');
     await clickAction(page, 'cell.1.flip', '.animation-controls');
     assert.match(await page.$eval('.animation-controls .trace-summary', summary => summary.innerText), /Last action cell\.1\.flip/);
     assert.match(await page.$eval('.animation-controls .trace-summary', summary => summary.innerText), /Step\s*1\s*\/\s*1/);
@@ -759,6 +790,28 @@ test('component animation remains available at an inconclusive composition limit
     await clickControl(page, /^Forward →$/, '.animation-controls button');
     await waitForTrace(page, 1, 1, '.animation-controls');
     await clickControl(page, /^Reset$/, '.animation-controls button');
+    await waitForTrace(page, 0, 0, '.animation-controls');
+    await runAxe(session, 'synchronized-animation-focus');
+    await page.screenshot({ path: resolve(session.directory, 'animation-hide-code.png') });
+    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1 });
+    await page.waitForFunction(() => {
+      const graphs = document.querySelector('.component-graphs')?.getBoundingClientRect();
+      const actions = document.querySelector('.animation-controls')?.getBoundingClientRect();
+      return graphs && actions && actions.top >= graphs.bottom - 1;
+    });
+    const narrowDimensions = await page.evaluate(() => ({ viewport: innerWidth, content: document.documentElement.scrollWidth }));
+    assert.ok(narrowDimensions.content <= narrowDimensions.viewport + 1,
+      `narrow expanded animation overflows: ${JSON.stringify(narrowDimensions)}`);
+    assert.deepEqual(await page.$$eval('.component-graphs .graph-renderer', graphs => graphs.map(graph => graph.getAttribute('data-layout-revision'))), layoutRevisions,
+      'responsive changes must not rerun component layouts');
+    await runAxe(session, 'synchronized-animation-focus-mobile');
+    await page.screenshot({ path: resolve(session.directory, 'animation-hide-code-mobile.png') });
+    await page.setViewport({ width: 1440, height: 1000, deviceScaleFactor: 1 });
+    await clickControl(page, /^Show code$/, '[data-testid="animation-workspace-toggle"]');
+    await page.waitForFunction(() => !document.querySelector('.workbench-grid')?.classList.contains('animation-focus')
+      && document.querySelector('.source-panel')?.getClientRects().length > 0);
+    assert.deepEqual(await page.$$eval('.component-graphs .graph-renderer', graphs => graphs.map(graph => graph.getAttribute('data-layout-revision'))), layoutRevisions,
+      'Show code must not recreate component graphs');
     await waitForTrace(page, 0, 0, '.animation-controls');
     await runAxe(session, 'synchronized-animation');
   });
@@ -775,6 +828,13 @@ test('controlled target selection defaults to the fully synchronized last compos
     assert.match(await page.$eval('.analysis-notice', notice => notice.textContent), /Automatic selection picked COFFEE_MACHINE_AND_USERS with the last-composition preference/);
     assert.equal(await page.$eval('[data-testid="target-input"]', input => input.value), '', 'the automatic choice is not converted into an explicit target');
     assert.match(await page.$eval('#target-help', help => help.textContent), /COFFEE_MACHINE_AND_USERS/);
+    const controlTops = await page.evaluate(() => [
+      document.querySelector('[data-testid="example-select"]').getBoundingClientRect().top,
+      document.querySelector('[data-testid="target-input"]').getBoundingClientRect().top,
+      document.querySelector('.model-name input').getBoundingClientRect().top,
+    ]);
+    assert.ok(Math.max(...controlTops) - Math.min(...controlTops) <= 1,
+      `discovered-target help must not disalign the select: ${JSON.stringify(controlTops)}`);
     const discovered = await page.$$eval('[data-testid="target-input"] option', options => options.map(option => option.value));
     assert.ok(discovered.includes('USERS'));
     assert.ok(discovered.includes('COFFEE_MACHINE_AND_USERS'));

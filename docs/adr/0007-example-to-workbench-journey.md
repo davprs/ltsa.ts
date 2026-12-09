@@ -74,7 +74,7 @@ Each graph has an independent traversal session; switching graphs never transfer
 The workbench distinguishes:
 
 - **Explore graph:** eligible actions, explicit same-label alternatives and `tau`, Step/Back/Forward/Reset, direct history-position selection, and a visible branch-truncation notice.
-- **Graph & trace → Component animation:** component states, eligible synchronized actions, participants, and resulting changes for independent and multiway shared actions, including when composition is inconclusive.
+- **Graph & trace → Component animation:** component states, eligible synchronized actions, participants, and resulting changes for independent and multiway shared actions, including when composition is inconclusive. **Hide code** expands the existing Inspector without remounting graphs or resetting animation, and places actions in a right-hand rail on wide screens; **Show code** restores the editor. Narrow layouts retain a stacked, non-overflowing presentation.
 
 Play/Pause traverses existing history or a loaded witness only; it never selects unexplored alternatives. Automatic Run remains deferred. Playback speed is adjustable and does not re-layout the graph.
 
