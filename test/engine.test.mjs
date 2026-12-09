@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkAssertion, checkLivelock, checkProgress, checkSafety, checkStarvation, compile, determinize, minimize } from '../dist/index.js';
+import { checkAssertion, checkProgress, checkSafety, compile, determinize, inspectActionAvoidance, inspectInternalActionCycle, minimize } from '../dist/index.js';
 
 test('action prefix and recursion produce a cycle; STOP and END are distinct', () => {
   const result = compile('P = (tick -> P | stop -> STOP | finish -> END).');
@@ -17,21 +17,72 @@ test('action prefix and recursion produce a cycle; STOP and END are distinct', (
 test('safety finds the shortest reachable error but lets an END terminate successfully', () => {
   const { lts } = compile('P = (succeed -> END | fail -> ERROR | work -> extra -> STOP).');
   const result = checkSafety(lts);
-  assert.equal(result.kind, 'error');
-  assert.deepEqual(result.trace.map(edge => edge.action), ['fail']);
-  assert.deepEqual(checkSafety(compile('P = (finish -> END).').lts), { kind: 'safe' });
-  assert.equal(checkSafety(compile('P = (stall -> STOP).').lts).kind, 'deadlock');
+  assert.equal(result.kind, 'violation');
+  assert.equal(result.failure, 'error');
+  assert.deepEqual(result.witness.prefix.map(edge => edge.action), ['fail']);
+  assert.equal(checkSafety(compile('P = (finish -> END).').lts).kind, 'satisfied');
+  const deadlock = checkSafety(compile('P = (stall -> STOP).').lts);
+  assert.equal(deadlock.kind, 'violation');
+  assert.equal(deadlock.failure, 'deadlock');
 });
 
 test('observation minimization merges equivalent states and retains the original graph', () => {
   const { lts } = compile('P = (left -> L | right -> R), L = (tick -> P), R = (tick -> P).');
   assert.equal(lts.states.length, 3);
-  const reduced = minimize(lts);
+  const minimized = minimize(lts);
+  assert.equal(minimized.ok, true, JSON.stringify(minimized));
+  const reduced = minimized.value;
   assert.equal(reduced.states.length, 2);
   const initial = reduced.transitions.filter(edge => edge.from === reduced.initial);
   assert.deepEqual(initial.map(edge => edge.action), ['left', 'right']);
   assert.equal(initial[0].to, initial[1].to);
   assert.equal(lts.states.length, 3);
+});
+
+test('minimization preserves internal nondeterministic branching without a lossy tau prepass', () => {
+  const source = `
+    P = (a -> A | b -> P),
+    A = (a -> B),
+    B = (back -> P | again -> A) \\ {back, again}.
+  `;
+  const original = compile(source);
+  const flaggedProcess = compile(`minimal ${source}`);
+  const flaggedComposition = compile(`${source}\nminimal ||SYSTEM = (P).`);
+  assert.equal(original.ok, true, JSON.stringify(original));
+  assert.equal(flaggedProcess.ok, true, JSON.stringify(flaggedProcess));
+  assert.equal(flaggedComposition.ok, true, JSON.stringify(flaggedComposition));
+  const minimized = minimize(original.lts);
+  assert.equal(minimized.ok, true, JSON.stringify(minimized));
+
+  for (const graph of [minimized.value, flaggedProcess.lts, flaggedComposition.lts]) {
+    assert.equal(graph.states.length, 3);
+    assert.ok(graph.states.every(state => state.kind === 'normal'));
+    assert.deepEqual(new Set(graph.transitions.map(({ from, action, to }) => `${from}:${action}:${to}`)), new Set([
+      '0:a:1',
+      '0:b:0',
+      '1:a:2',
+      '2:tau:0',
+      '2:tau:1',
+    ]));
+  }
+});
+
+test('minimization preserves successful termination as an exact state-kind observation', () => {
+  const source = 'P = (hide -> END) \\ {hide}.';
+  const original = compile(source);
+  const flagged = compile(`minimal ${source}`);
+  assert.equal(original.ok, true, JSON.stringify(original));
+  assert.equal(flagged.ok, true, JSON.stringify(flagged));
+  const minimized = minimize(original.lts);
+  assert.equal(minimized.ok, true, JSON.stringify(minimized));
+
+  for (const graph of [minimized.value, flagged.lts]) {
+    assert.equal(graph.states.length, 2);
+    assert.equal(graph.states[graph.initial].kind, 'normal');
+    assert.deepEqual(graph.transitions.map(({ from, action, to }) => ({ from, action, to })), [
+      { from: graph.initial, action: 'tau', to: graph.states.find(state => state.kind === 'end').id },
+    ]);
+  }
 });
 
 test('a bounded indexed process enables only the guarded actions at each state', () => {
@@ -43,7 +94,7 @@ test('a bounded indexed process enables only the guarded actions at each state',
                     | when i > 0 down[i] -> LEVEL[i-1]).
   `);
   assert.equal(result.ok, true, JSON.stringify(result));
-  assert.deepEqual(result.lts.transitions, [
+  assert.deepEqual(result.lts.transitions.map(({ from, action, to }) => ({ from, action, to })), [
     { from: 0, action: 'up.0', to: 1 },
     { from: 1, action: 'up.1', to: 2 },
     { from: 1, action: 'down.1', to: 0 },
@@ -62,16 +113,97 @@ test('named ranges retain their declaration scope when parameters shadow global 
   assert.deepEqual(result.lts.transitions.map(edge => edge.action), ['a.0', 'a.1']);
 });
 
-test('progress, starvation, and livelock distinguish fairness and silence', () => {
+test('default Progress uses one aggregate whole-alphabet obligation', () => {
+  const result = compile('P = (spin -> P) + {ghost}.');
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.deepEqual(result.lts.alphabet, ['ghost', 'spin']);
+  const satisfied = checkProgress(result.model);
+  assert.equal(satisfied.kind, 'satisfied');
+  assert.equal(satisfied.obligations.length, 1);
+  assert.equal(satisfied.obligations[0].property, 'DEFAULT');
+
+  const ending = compile('P = (spin -> P | serve -> END).');
+  assert.equal(ending.ok, true, JSON.stringify(ending));
+  const progress = checkProgress(ending.model);
+  assert.equal(progress.kind, 'violation');
+  assert.equal(progress.obligations.length, 1, JSON.stringify(progress));
+  const violation = progress.obligations[0].witnesses[0];
+  assert.equal(violation.property, 'DEFAULT');
+  assert.deepEqual(violation.prefix.map(edge => edge.action), ['serve']);
+  assert.deepEqual(violation.cycle, []);
+  assert.deepEqual(violation.terminal.actions, []);
+  assert.equal(violation.terminal.state.kind, 'end');
+});
+
+test('Progress reports successful END as an empty terminal-set violation without calling it deadlock', () => {
   const result = compile(`
-    P = (spin -> P | serve -> END) \\ {spin}.
-    progress SERVICE = {serve}
+    P = (spin -> P | serve -> END).
+    progress SERVE = {serve}
   `);
   assert.equal(result.ok, true, JSON.stringify(result));
-  assert.deepEqual(checkProgress(result.lts, result.progress), []);
-  const starvation = checkStarvation(result.lts, ['serve']);
-  assert.deepEqual(starvation.cycle, [{ from: 0, action: 'tau', to: 0 }]);
-  assert.deepEqual(checkLivelock(result.lts), starvation);
+  const progress = checkProgress(result.model);
+  assert.equal(progress.kind, 'violation');
+  assert.equal(progress.obligations[0].witnesses.length, 1, JSON.stringify(progress));
+  const violation = progress.obligations[0].witnesses[0];
+  const terminal = result.lts.states.find(state => state.kind === 'end');
+  assert.equal(violation.property, 'SERVE');
+  assert.deepEqual(violation.prefix.map(edge => edge.action), ['serve']);
+  assert.deepEqual(violation.cycle, []);
+  assert.deepEqual(violation.terminal.states, [terminal.id]);
+  assert.deepEqual(violation.terminal.actions, []);
+  assert.deepEqual(violation.terminal.state, { id: terminal.id, kind: 'end' });
+  assert.equal(checkSafety(result.lts).kind, 'satisfied');
+});
+
+test('Progress certificates cover every transition in a nonempty terminal SCC', () => {
+  const result = compile(`
+    P = (a -> Q | b -> P),
+    Q = (c -> P | d -> Q).
+    progress NEVER = {never}
+  `);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  const progress = checkProgress(result.model);
+  assert.equal(progress.kind, 'violation');
+  assert.equal(progress.obligations[0].witnesses.length, 1, JSON.stringify(progress));
+  const witness = progress.obligations[0].witnesses[0];
+  assert.deepEqual(witness.prefix, []);
+  assert.deepEqual(witness.terminal.states, [0, 1]);
+  assert.deepEqual(witness.terminal.actions, ['a', 'b', 'c', 'd']);
+  assert.equal(witness.terminal.state, undefined);
+  assert.equal(witness.cycle.at(-1).to, witness.cycle[0].from);
+
+  const covered = new Set(witness.cycle.map(({ from, action, to }) => `${from}:${action}:${to}`));
+  for (const edge of result.lts.transitions) {
+    assert.ok(covered.has(`${edge.from}:${edge.action}:${edge.to}`), `missing ${edge.action} from Fair Choice walk`);
+  }
+});
+
+test('Progress preserves initial STOP and END terminal kinds with empty prefixes and cycles', () => {
+  for (const [body, kind] of [['STOP', 'normal'], ['END', 'end']]) {
+    const result = compile(`P = ${body}.\nprogress SERVE = {serve}`);
+    assert.equal(result.ok, true, JSON.stringify(result));
+    const progress = checkProgress(result.model);
+    const violations = progress.obligations[0].witnesses;
+    assert.equal(violations.length, 1, `${body}: ${JSON.stringify(progress)}`);
+    assert.deepEqual(violations[0].prefix, []);
+    assert.deepEqual(violations[0].cycle, []);
+    assert.deepEqual(violations[0].terminal.states, [result.lts.initial]);
+    assert.deepEqual(violations[0].terminal.actions, []);
+    assert.deepEqual(violations[0].terminal.state, { id: result.lts.initial, kind });
+  }
+});
+
+test('derived cycle inspections distinguish action avoidance and internal silence', () => {
+  const result = compile('P = (spin -> P | serve -> END) \\ {spin}.');
+  assert.equal(result.ok, true, JSON.stringify(result));
+  const avoidance = inspectActionAvoidance(result.lts, ['serve']);
+  assert.equal(avoidance.kind, 'violation');
+  assert.deepEqual(avoidance.witness.cycle.map(({ from, action, to }) => ({ from, action, to })), [{ from: 0, action: 'tau', to: 0 }]);
+  assert.deepEqual(avoidance.witness.assumptions, { fairChoice: null });
+  const internal = inspectInternalActionCycle(result.lts);
+  assert.equal(internal.kind, 'violation');
+  assert.deepEqual(internal.witness.cycle, avoidance.witness.cycle);
+  assert.deepEqual(internal.witness.visibleExits.map(edge => edge.action), ['serve']);
 });
 
 test('fluent LTL checks report a lasso when a request is never granted', () => {
@@ -82,13 +214,13 @@ test('fluent LTL checks report a lasso when a request is never granted', () => {
     assert REQUESTED = <> request
   `);
   assert.equal(result.ok, true, JSON.stringify(result));
-  const failure = checkAssertion(result.lts, result.assertions.CLEARS);
+  const failure = checkAssertion(result.model, 'CLEARS');
   assert.equal(failure.kind, 'violation');
-  assert.equal(failure.prefix[0].action, 'request');
-  assert.equal(failure.prefix.at(-1).to, failure.cycle[0].from);
-  assert.ok(failure.cycle.length && failure.cycle.every(edge => edge.action === 'wait'));
-  assert.equal(failure.cycle.at(-1).to, failure.cycle[0].from);
-  assert.deepEqual(checkAssertion(result.lts, result.assertions.REQUESTED), { kind: 'satisfied' });
+  assert.equal(failure.witness.prefix[0].action, 'request');
+  assert.equal(failure.witness.prefix.at(-1).to, failure.witness.cycle[0].from);
+  assert.ok(failure.witness.cycle.length && failure.witness.cycle.every(edge => edge.action === 'wait'));
+  assert.equal(failure.witness.cycle.at(-1).to, failure.witness.cycle[0].from);
+  assert.equal(checkAssertion(result.model, 'REQUESTED').kind, 'satisfied');
 });
 
 test('FLTL fair choice excludes an infinite run that forever ignores an enabled edge', () => {
@@ -97,10 +229,11 @@ test('FLTL fair choice excludes an infinite run that forever ignores an enabled 
     assert GRANTED = <> grant
   `);
   assert.equal(result.ok, true, JSON.stringify(result));
-  assert.deepEqual(checkAssertion(result.lts, result.assertions.GRANTED), { kind: 'satisfied' });
-  const unfair = checkAssertion(result.lts, result.assertions.GRANTED, { fairChoice: false });
+  assert.equal(checkAssertion(result.model, 'GRANTED').kind, 'satisfied');
+  const unfair = checkAssertion(result.model, 'GRANTED', { fairChoice: false });
   assert.equal(unfair.kind, 'violation');
-  assert.ok(unfair.cycle.length && unfair.cycle.every(edge => edge.action === 'retry'));
+  assert.ok(unfair.witness.cycle.length && unfair.witness.cycle.every(edge => edge.action === 'retry'));
+  assert.deepEqual(unfair.witness.assumptions, { fairChoice: false });
 });
 
 test('a parallel process cannot terminate on behalf of an independently deadlocked peer', () => {
@@ -111,8 +244,9 @@ test('a parallel process cannot terminate on behalf of an independently deadlock
   `);
   assert.equal(result.ok, true, JSON.stringify(result));
   const failure = checkSafety(result.lts);
-  assert.equal(failure.kind, 'deadlock');
-  assert.equal(failure.trace.length, 2);
+  assert.equal(failure.kind, 'violation');
+  assert.equal(failure.failure, 'deadlock');
+  assert.equal(failure.witness.prefix.length, 2);
 });
 
 test('determinization preserves a deadlock when an END branch masks a STOP branch', () => {
@@ -123,14 +257,16 @@ test('determinization preserves a deadlock when an END branch masks a STOP branc
   `;
   const original = compile(source);
   assert.equal(original.ok, true, JSON.stringify(original));
-  const direct = determinize(original.lts);
+  const determinized = determinize(original.lts);
+  assert.equal(determinized.ok, true, JSON.stringify(determinized));
   const flaggedResult = compile(`deterministic ${source}`);
   assert.equal(flaggedResult.ok, true, JSON.stringify(flaggedResult));
 
-  for (const graph of [direct, flaggedResult.lts]) {
+  for (const graph of [determinized.value, flaggedResult.lts]) {
     const result = checkSafety(graph);
-    assert.equal(result.kind, 'deadlock');
-    assert.deepEqual(result.trace.map(edge => edge.action), ['a', 'x']);
+    assert.equal(result.kind, 'violation');
+    assert.equal(result.failure, 'deadlock');
+    assert.deepEqual(result.witness.prefix.map(edge => edge.action), ['a', 'x']);
   }
 });
 
@@ -144,13 +280,82 @@ test('duplicate index variables are diagnosed instead of shadowing outer binding
     assert.equal(result.ok, false, JSON.stringify(result));
     assert.match(result.diagnostics[0].message, /duplicate variable 'i'/i);
     const first = source.indexOf('i');
-    assert.equal(result.diagnostics[0].offset, source.indexOf('i', first + 1));
+    assert.equal(result.diagnostics[0].span.offset, source.indexOf('i', first + 1));
   }
 });
 
-test('malformed input produces a source diagnostic instead of a graph', () => {
+test('valid menu declarations fail atomically as unsupported constructs', () => {
+  const source = 'P = (go -> P).\nmenu RUN = {go, stop}';
+  const result = compile(source);
+  assert.equal(result.ok, false, JSON.stringify(result));
+  assert.deepEqual(Object.keys(result).sort(), ['diagnostics', 'ok']);
+  assert.equal(result.diagnostics.length, 1);
+  assert.equal(result.diagnostics[0].code, 'unsupported-construct');
+  assert.equal(result.diagnostics[0].severity, 'error');
+  assert.equal(result.diagnostics[0].construct, 'menu');
+  assert.match(result.diagnostics[0].message, /menu/);
+  assert.deepEqual(result.diagnostics[0].span, { offset: source.indexOf('menu'), length: 'menu'.length });
+
+  const malformed = compile('menu RUN {go}');
+  assert.equal(malformed.ok, false);
+  assert.equal(malformed.diagnostics[0].code, 'invalid-source');
+  assert.equal(malformed.diagnostics[0].construct, undefined);
+});
+
+test('animation, constraint, and AUT import declarations have atomic unsupported diagnostics', () => {
+  const sources = [
+    ['animation', 'animation A = "scene.xml"'],
+    ['animation', 'animation A = "scene.xml" target SYS compose {B || C/{x/y}} actions {x/y} controls {start/stop}'],
+    ['constraint', 'constraint C = []!(a && b)'],
+    ['constraint', 'constraint C(N=2) = [](a[N] -> <>b[N]) + {a,b}'],
+    ['import', 'import P = "P.aut"'],
+  ];
+  for (const [construct, source] of sources) {
+    const result = compile(source);
+    assert.equal(result.ok, false, source);
+    assert.equal(result.diagnostics.length, 1, `${source}: ${JSON.stringify(result)}`);
+    assert.equal(result.diagnostics[0].code, 'unsupported-construct', `${source}: ${JSON.stringify(result)}`);
+    assert.equal(result.diagnostics[0].construct, construct);
+    assert.deepEqual(result.diagnostics[0].span, { offset: 0, length: construct.length });
+    assert.deepEqual(Object.keys(result).sort(), ['diagnostics', 'ok']);
+  }
+});
+
+test('malformed deferred declarations remain invalid source even after a valid deferred prefix', () => {
+  const sources = [
+    'menu M = {}',
+    'menu M = {go}.',
+    'animation A = scene.xml',
+    'animation A = "scene.xml" compose {}',
+    'animation A = "scene.xml" actions {}',
+    'animation A = "scene.xml" controls {c/d} actions {a/b}',
+    'constraint C() = []a',
+    'constraint C = []a + a',
+    'constraint C = []a + {}',
+    'constraint C = forall []a',
+    'constraint C = a && b',
+    'import p = "P.aut"',
+    "import P = 'P.aut",
+    'import P = "P.aut".',
+    'import P = "P.aut"\nP = (go -> ).',
+  ];
+  for (const source of sources) {
+    const result = compile(source);
+    assert.equal(result.ok, false, source);
+    assert.equal(result.diagnostics[0].code, 'invalid-source', `${source}: ${JSON.stringify(result)}`);
+    assert.equal(result.diagnostics[0].construct, undefined, source);
+  }
+});
+
+test('malformed input produces a structured source diagnostic instead of a graph', () => {
   const source = 'P = (go -> ).';
   const result = compile(source);
   assert.equal(result.ok, false);
-  assert.equal(result.diagnostics[0].offset, source.indexOf(')'));
+  assert.deepEqual(result.diagnostics, [{
+    code: 'invalid-source',
+    severity: 'error',
+    message: result.diagnostics[0].message,
+    span: { offset: source.indexOf(')'), length: 1 },
+  }]);
+  assert.match(result.diagnostics[0].message, /expected|unexpected|process|action|token/i);
 });

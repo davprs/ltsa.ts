@@ -99,8 +99,11 @@ test('all ten bundled examples compile through the workbench', { timeout: 30_000
   const names = await page.$$eval('.library .model-button', buttons => buttons.map(button => button.textContent.replace(/\s+/g, ' ').trim()));
   assert.equal(names.length, 10);
   for (let index = 0; index < names.length; index++) {
-    const examples = await page.$$('.library .model-button');
-    await examples[index].click();
+    await page.$$eval('.library .model-button', (buttons, selected) => {
+      const button = buttons[selected];
+      if (!(button instanceof HTMLButtonElement)) throw new Error(`Missing example button ${selected}`);
+      button.click();
+    }, index);
     await clickControl(page, /compile/i);
     await page.waitForFunction(() => /\d+ states?/.test(document.querySelector('.graph-meta')?.textContent ?? ''));
     assert.equal(await page.$$eval('.diagnostics .diagnostic', diagnostics => diagnostics.length), 0, `${names[index]} should compile without diagnostics`);
@@ -166,14 +169,14 @@ test('safety and progress checks expose inspectable witnesses', async t => {
   assert.match(await page.$eval('.analysis-body', analysis => analysis.textContent), /SERVICE|violation/i);
 });
 
-test('livelock and fluent assertion checks render violations with replayable witnesses', async t => {
+test('internal-cycle and fluent assertion checks render violations with replayable witnesses', async t => {
   const page = await openPage(t);
   await compileSource(page, String.raw`P = (spin -> P) \ {spin}.`);
-  await page.select('.check-select', 'livelock');
+  await page.select('.check-select', 'internal-cycle');
   await clickControl(page, /run check/i);
-  await page.waitForFunction(() => /Livelock found/.test(document.querySelector('.analysis-body')?.textContent ?? ''));
+  await page.waitForFunction(() => /Potential internal-action cycle/.test(document.querySelector('.analysis-body')?.textContent ?? ''));
   assert.match(await page.$eval('.analysis-body', analysis => analysis.textContent), /tau-only cycle/);
-  await clickControl(page, /restart livelock cycle/i);
+  await clickControl(page, /replay tau cycle/i);
   await page.waitForSelector('.trace-step');
 
   await clickControl(page, /Outstanding request/i);

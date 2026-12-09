@@ -222,6 +222,16 @@ These are **new observations from the pinned V3.0 JAR**, not expected files supp
 | [`chapter7_lts/ReadersWritersPriority.lts`](https://github.com/yylonly/LTSA/blob/67aa3f3c0bb9c287282a81c9fc829ef16abe6918/Chapter_examples/chapter7_lts/ReadersWritersPriority.lts), `RW_PROGRESS` | Priority and Progress | `Progress violation: READ.1 READ.2`; prefix `writer.2.requestWrite`; terminal cycle contains writer request/acquire/release actions and `tau`, with no reader acquire. This is the authors' reader-starvation scenario. |
 | [`chapter14_lts/Mutex_fluent.lts`](https://github.com/yylonly/LTSA/blob/67aa3f3c0bb9c287282a81c9fc829ef16abe6918/Chapter_examples/chapter14_lts/Mutex_fluent.lts), `SEMADEMO`, assertion `MUTEX` | LTL | Reports `Trace to property violation in MUTEX`: `p.1.mutex.down`, `p.1.enter`, `p.2.mutex.down`, `p.2.enter`, making `CRITICAL.1 && CRITICAL.2` true. |
 
+Post-baseline minimization probes exposed a classic implementation defect that must not be hidden by count-only comparison. For this independently authored model, classic returns a two-state Minimise result even though `A` has no weak `b` execution and `B` has both weak `b` behavior and a tau branch to `A`; the three weak classes `{P}`, `{A}`, and `{B}` are therefore distinct:
+
+```fsp
+P = (a -> A | b -> P),
+A = (a -> B),
+B = (back -> P | again -> A) \ {back, again}.
+```
+
+The classic result replaces `A --a--> B` with `A --a--> P` and `A --a--> A`, losing that internal branching behavior. The same semantic issue appears in `chapter13_lts/bufferimpl.lts:Eqivalent`: classic and TypeScript originals are strongly bisimilar at 1,378 states/3,144 transitions, while classic Minimise returns 22 states and the weak-transition partition check rejects equivalence between that result and the original. TypeScript weak minimization retains 65 states. These observations do not justify restoring a lossy prepass: ADR 0002 makes Milner observation equivalence normative. The compatibility manifest must record this classic-oracle discrepancy explicitly, and the historical zero-mismatch release gate needs an explicit decision rather than silently treating unequal minimized state counts as either proof or failure.
+
 For exact input identity, the selected external chapter files have these SHA-256 values:
 
 ```text
@@ -239,6 +249,29 @@ ac73a688dca602275b4c8eec21f686b095afe08901e601224aa6965e26670a4c  chapter14_lts/
 ```
 
 These candidates cover the requested operations without claiming that all 98 models were executed. The next implementation-owned fixtures should record the same target/options/observable fields and should be selected incrementally as syntax support lands.
+
+### 6.3 Independently authored default-progress probes
+
+Two additional micro-models were run through the same hash-pinned V3.0 JAR and headless bridge on 2026-12-08. They are repository-owned probe inputs, not upstream examples. Each ran in a fresh compiler session with target `P` and operation `progress`.
+
+Without declarations:
+
+```fsp
+P = (spin -> P | serve -> END).
+```
+
+V3.0 reported `Progress violation for actions: {serve, spin}`, with prefix `serve`, an empty cycle, and actions in terminal set `{}`. This demonstrates that the no-declaration fallback is **one obligation containing the whole target alphabet**, not one independent obligation per action. It also demonstrates that a successful-`END` singleton can be reported as an empty terminal-set violation even though Safety treats `END` as successful termination.
+
+With a declaration:
+
+```fsp
+P = (spin -> P | serve -> END).
+progress SERVE = {serve}
+```
+
+V3.0 reported `Progress violation: SERVE`, again with prefix `serve`, an empty cycle, and actions in terminal set `{}`. Therefore empty terminal states are not unconditionally excluded from classic Progress. A terminal witness must distinguish this empty-cycle case from an infinite lasso and must preserve the terminal state's `END` kind rather than relabelling it as deadlock.
+
+These observations were captured as decision evidence for [Define first-release verification checks and witnesses](https://github.com/davprs/ltsa.ts/issues/6). They expose two differences in the recovered TypeScript implementation at the time of the probe: its fallback creates one obligation per alphabet action, and its component loop skips terminal states with no outgoing transitions.
 
 ## 7. Is there an upstream classic regression suite?
 

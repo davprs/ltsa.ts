@@ -163,6 +163,36 @@ No new ticket is necessary: the remaining choices already belong to #8 and #9.
 
 A single-document FSP spike using the same server and Worker transport for both editors would expose the differences in setup, completion behavior, integration with the workbench, and teardown before an editor decision.
 
+## 8. Local-file Worker probe
+
+A targeted Chrome probe on 2026-12-08 tested the deployment constraint left open by the general Worker documentation. The probe used the repository's Puppeteer installation with **Chrome/158.0.8127.91** and opened a local HTML file through `file://`; it did not contact a server.
+
+The essential operations were:
+
+```js
+const blobUrl = URL.createObjectURL(new Blob(
+  ['postMessage("blob-ok")'],
+  { type: 'text/javascript' },
+));
+new Worker(blobUrl);
+new Worker('worker.js');
+new Worker('module-worker.js', { type: 'module' });
+await navigator.serviceWorker.register('sw.js');
+```
+
+Each Worker was observed until it posted a message, raised an error, threw during construction, or exceeded 1.5 seconds. The service-worker registration was caught separately.
+
+| Operation | Observed result |
+|---|---|
+| Classic Worker from an inline Blob URL | Posted `blob-ok` successfully. |
+| External classic `worker.js` from the same file directory | Threw `SecurityError`: the file script could not be accessed from origin `null`. |
+| External module `module-worker.js` from the same file directory | Threw the same `SecurityError`. |
+| Service-worker registration | Threw `TypeError`: the current origin's `null` URL protocol is unsupported. |
+
+The page reported `isSecureContext === true`, origin `file://`, and `serviceWorker in navigator === true`. Property presence therefore did not imply that registration would work.
+
+This probe establishes that the standalone `file://` artifact can use an inline classic Blob Worker, but cannot rely on external Worker files or service-worker caching. It does not by itself prove a complete LSP bundle or every framework-specific inline-worker plugin; the selected production artifacts must pass that end-to-end acceptance test. These observations inform [ADR 0006](../adr/0006-browser-runtime-and-frontend-stack.md).
+
 ## Sources
 
 Repository permalinks identify the source revisions reviewed. Live documentation links point to the relevant official sections.

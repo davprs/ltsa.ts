@@ -549,7 +549,7 @@
     state.minimized = null;
     state.compiledSelection = state.target;
     state.diagnostics = [];
-    state.warnings = [...result.warnings];
+    state.warnings = [...result.model.warnings];
     state.compileFailed = false;
     state.stale = false;
     state.graphView = 'original';
@@ -561,7 +561,7 @@
     state.selectedState = result.lts.initial;
     state.textLimit = TEXT_PAGE;
     state.analysis = { type: 'idle' };
-    const assertionNames = Object.keys(result.assertions);
+    const assertionNames = result.model.assertions.map(({ name }) => name);
     if (state.checkKind.startsWith('assert:') && !assertionNames.includes(state.checkKind.slice(7))) state.checkKind = 'safety';
     refreshWorkbench();
     return true;
@@ -596,7 +596,7 @@
     clear(select);
     const currentName = state.result ? state.result.lts.name : '';
     select.append(h('option', { value: '', text: currentName ? `Auto · ${currentName}` : 'Auto target' }));
-    const targets = state.result ? state.result.targets : [];
+    const targets = state.result ? state.result.model.targets : [];
     for (const target of targets) select.append(h('option', { value: target, text: target }));
     if (state.target && !targets.includes(state.target)) select.append(h('option', { value: state.target, text: state.target }));
     select.value = state.target;
@@ -628,14 +628,14 @@
     clear(refs.diagnostics);
     refs.diagnostics.classList.toggle('hidden', state.diagnostics.length === 0);
     for (const diagnostic of state.diagnostics) {
-      const at = offsetPosition(state.source, diagnostic.offset);
+      const at = offsetPosition(state.source, diagnostic.span?.offset ?? 0);
       const control = button(`Line ${at.line}, column ${at.column}: ${diagnostic.message}`, () => focusDiagnostic(diagnostic), 'diagnostic');
       refs.diagnostics.append(control);
     }
     clear(refs.warnings);
     refs.warnings.classList.toggle('hidden', state.warnings.length === 0);
     for (const warning of state.warnings) {
-      const at = offsetPosition(state.source, warning.offset);
+      const at = offsetPosition(state.source, warning.span?.offset ?? 0);
       refs.warnings.append(h('div', { text: `Warning · line ${at.line}, column ${at.column}: ${warning.message}` }));
     }
   }
@@ -647,8 +647,8 @@
   }
 
   function focusDiagnostic(diagnostic) {
-    const start = Math.max(0, Math.min(diagnostic.offset, state.source.length));
-    const length = Math.max(0, Math.min(diagnostic.length || 0, state.source.length - start));
+    const start = Math.max(0, Math.min(diagnostic.span?.offset ?? 0, state.source.length));
+    const length = Math.max(0, Math.min(diagnostic.span?.length ?? 0, state.source.length - start));
     refs.editor.focus();
     refs.editor.setSelectionRange(start, start + length);
     updateEditorMeta();
@@ -657,7 +657,11 @@
   function currentGraph() {
     if (!state.result) return null;
     if (state.graphView !== 'minimized') return state.result.lts;
-    if (!state.minimized) state.minimized = globalThis.LTSA.minimize(state.result.lts);
+    if (!state.minimized) {
+      const operation = globalThis.LTSA.minimize(state.result.lts);
+      if (!operation.ok) throw new Error(operation.diagnostics.map(diagnostic => diagnostic.message).join('\n'));
+      state.minimized = operation.value;
+    }
     return state.minimized;
   }
 
@@ -666,7 +670,9 @@
     stopPlayback(false);
     if (view === 'minimized' && !state.minimized) {
       try {
-        state.minimized = globalThis.LTSA.minimize(state.result.lts);
+        const operation = globalThis.LTSA.minimize(state.result.lts);
+        if (!operation.ok) throw new Error(operation.diagnostics.map(diagnostic => diagnostic.message).join('\n'));
+        state.minimized = operation.value;
       } catch (error) {
         state.graphError = `Could not minimize this LTS: ${errorMessage(error)}`;
         state.graphView = 'original';
@@ -1026,8 +1032,8 @@
 
   function renderCheckOptions() {
     clear(refs.checkSelect);
-    const options = [['safety', 'Safety'], ['progress', 'Progress'], ['livelock', 'Livelock']];
-    if (state.result) for (const name of Object.keys(state.result.assertions)) options.push([`assert:${name}`, `Assertion · ${name}`]);
+    const options = [['safety', 'Safety'], ['progress', 'Progress'], ['internal-cycle', 'Internal-action cycle']];
+    if (state.result) for (const { name } of state.result.model.assertions) options.push([`assert:${name}`, `Assertion · ${name}`]);
     for (const [value, label] of options) refs.checkSelect.append(h('option', { value, text: label }));
     if (!options.some(([value]) => value === state.checkKind)) state.checkKind = 'safety';
     refs.checkSelect.value = state.checkKind;
@@ -1047,15 +1053,13 @@
         const verdict = globalThis.LTSA.checkSafety(graph);
         analysis = { type: 'safety', verdict };
       } else if (state.checkKind === 'progress') {
-        const violations = globalThis.LTSA.checkProgress(graph, result.progress);
-        analysis = { type: 'progress', violations, declared: result.progress.length };
-      } else if (state.checkKind === 'livelock') {
-        analysis = { type: 'livelock', witness: globalThis.LTSA.checkLivelock(graph) };
+        const verdict = globalThis.LTSA.checkProgress(result.model);
+        analysis = { type: 'progress', verdict, declared: result.model.progress.length };
+      } else if (state.checkKind === 'internal-cycle') {
+        analysis = { type: 'internal-cycle', verdict: globalThis.LTSA.inspectInternalActionCycle(graph) };
       } else {
         const name = state.checkKind.slice(7);
-        const assertion = result.assertions[name];
-        if (!assertion) throw new Error(`Unknown assertion ${name}`);
-        analysis = { type: 'assertion', name, verdict: globalThis.LTSA.checkAssertion(graph, assertion) };
+        analysis = { type: 'assertion', name, verdict: globalThis.LTSA.checkAssertion(result.model, name) };
       }
     } catch (error) {
       analysis = { type: 'error', message: errorMessage(error) };
@@ -1068,10 +1072,13 @@
   }
 
   function firstWitness(analysis) {
-    if (analysis.type === 'safety' && analysis.verdict.kind !== 'safe') return { prefix: analysis.verdict.trace, cycle: [], title: analysis.verdict.kind };
-    if (analysis.type === 'progress' && analysis.violations.length) return analysis.violations[0];
-    if (analysis.type === 'livelock' && analysis.witness) return analysis.witness;
-    if (analysis.type === 'assertion' && analysis.verdict.kind === 'violation') return analysis.verdict;
+    if (analysis.type === 'safety' && analysis.verdict.kind === 'violation') return { ...analysis.verdict.witness, title: analysis.verdict.failure };
+    if (analysis.type === 'progress') {
+      const obligation = analysis.verdict.obligations.find(item => item.kind === 'violation');
+      if (obligation) return obligation.witnesses[0];
+    }
+    if (analysis.type === 'internal-cycle' && analysis.verdict.kind === 'violation') return analysis.verdict.witness;
+    if (analysis.type === 'assertion' && analysis.verdict.kind === 'violation') return analysis.verdict.witness;
     return null;
   }
 
@@ -1096,7 +1103,7 @@
     const analysis = state.analysis;
     if (state.stale && state.result && analysis.type !== 'idle') refs.analysisBody.append(h('p', { class: 'walkthrough-description', text: 'This verdict belongs to the previous successful compile. Run the check again to update it.' }));
     if (analysis.type === 'idle') {
-      refs.analysisBody.append(h('p', { class: 'analysis-placeholder', text: 'Choose Safety, Progress, Livelock, or an assertion. Checks compile stale source first and run on the original LTS.' }));
+      refs.analysisBody.append(h('p', { class: 'analysis-placeholder', text: 'Choose Safety, Progress, an internal-action cycle inspection, or an assertion. Checks compile stale source first and run on the original LTS.' }));
       return;
     }
     if (analysis.type === 'error') {
@@ -1105,27 +1112,33 @@
     }
     if (analysis.type === 'safety') {
       const verdict = analysis.verdict;
-      if (verdict.kind === 'safe') {
+      if (verdict.kind === 'satisfied') {
         refs.analysisBody.append(analysisResult('Safety satisfied', 'No reachable ERROR state or unexpected deadlock was found.', 'safe'));
-      } else {
-        const title = verdict.kind === 'deadlock' ? 'Deadlock found' : 'ERROR state reached';
-        const result = analysisResult(title, `Shortest witness: ${verdict.trace.length} transitions, ending at state ${verdict.state}. Loaded in the trace at position zero.`, 'error');
-        result.append(button('Restart shortest trace', () => loadWitness({ prefix: verdict.trace, cycle: [] }), 'button button-small'));
+      } else if (verdict.kind === 'violation') {
+        const title = verdict.failure === 'deadlock' ? 'Deadlock found' : 'ERROR state reached';
+        const result = analysisResult(title, `Shortest witness: ${verdict.witness.prefix.length} transitions, ending at state ${verdict.state}. Loaded in the trace at position zero.`, 'error');
+        result.append(button('Restart shortest trace', () => loadWitness(verdict.witness), 'button button-small'));
         refs.analysisBody.append(result);
+      } else {
+        refs.analysisBody.append(analysisResult('Safety inconclusive', verdict.diagnostics.map(diagnostic => diagnostic.message).join(' '), 'error'));
       }
       return;
     }
     if (analysis.type === 'progress') {
-      const { violations, declared } = analysis;
-      if (!violations.length) {
-        refs.analysisBody.append(analysisResult('Progress satisfied', declared ? `All ${declared} declared progress properties hold under fair choice.` : 'No violations were found for the engine’s default per-action progress checks under fair choice.', 'safe'));
+      const { verdict, declared } = analysis;
+      if (verdict.kind === 'inconclusive') {
+        refs.analysisBody.append(analysisResult('Progress inconclusive', verdict.diagnostics.map(diagnostic => diagnostic.message).join(' '), 'warning'));
         return;
       }
-      refs.analysisBody.append(analysisResult(`${violations.length} progress violation${violations.length === 1 ? '' : 's'}`, declared ? 'Each witness avoids its required action set in a terminal fair cycle. The first witness is loaded below.' : 'No progress declarations were present, so the engine checked each alphabet action as a default property. The first witness is loaded below.', 'warning'));
+      const violations = verdict.obligations.flatMap(obligation => obligation.kind === 'violation' ? obligation.witnesses : []);
+      if (!violations.length) {
+        refs.analysisBody.append(analysisResult('Progress satisfied', declared ? `All ${declared} declared progress properties hold under fair choice.` : 'The aggregate whole-alphabet progress obligation holds under fair choice.', 'safe'));
+        return;
+      }
+      refs.analysisBody.append(analysisResult(`${violations.length} progress violation${violations.length === 1 ? '' : 's'}`, declared ? 'Each witness avoids its required action set in a terminal fair cycle. The first witness is loaded below.' : 'No progress declarations were present, so the engine checked one aggregate obligation containing the whole alphabet. The first witness is loaded below.', 'warning'));
       const list = h('div', 'walkthrough-steps');
       violations.slice(0, 12).forEach((violation, index) => {
-        const property = state.result.progress.find(item => item.name === violation.property);
-        const actions = property ? property.actions.join(', ') : violation.property;
+        const actions = violation.obligation.actions.join(', ') || 'the empty action set';
         const control = button(`Replay ${violation.property}`, () => loadWitness(violation), 'button button-small');
         control.title = `Prefix ${violation.prefix.length} steps; cycle ${violation.cycle.length} steps; avoids ${actions}`;
         list.append(control);
@@ -1135,22 +1148,28 @@
       if (violations.length > 12) refs.analysisBody.append(h('p', { class: 'walkthrough-description', text: `${violations.length - 12} further violations are not listed.` }));
       return;
     }
-    if (analysis.type === 'livelock') {
-      if (!analysis.witness) refs.analysisBody.append(analysisResult('No livelock found', 'No reachable cycle consisting entirely of internal tau actions was found.', 'safe'));
-      else {
-        const result = analysisResult('Livelock found', `A tau-only cycle is reachable after ${analysis.witness.prefix.length} prefix steps; the cycle contains ${analysis.witness.cycle.length} steps.`, 'warning');
-        result.append(button('Restart livelock cycle', () => loadWitness(analysis.witness), 'button button-small'));
+    if (analysis.type === 'internal-cycle') {
+      const { verdict } = analysis;
+      if (verdict.kind === 'satisfied') refs.analysisBody.append(analysisResult('No internal-action cycle found', 'No reachable cycle consisting entirely of internal tau actions was found.', 'safe'));
+      else if (verdict.kind === 'violation') {
+        const exits = verdict.witness.visibleExits.length;
+        const result = analysisResult('Potential internal-action cycle', `A tau-only cycle is reachable after ${verdict.witness.prefix.length} prefix steps; the cycle contains ${verdict.witness.cycle.length} steps. ${exits ? `${exits} visible exit${exits === 1 ? ' is' : 's are'} enabled, so this is not a fair-choice livelock verdict.` : 'No visible exits are enabled on this cycle.'} No fairness or starvation claim is made.`, 'warning');
+        result.append(button('Replay tau cycle', () => loadWitness(verdict.witness), 'button button-small'));
         refs.analysisBody.append(result);
+      } else {
+        refs.analysisBody.append(analysisResult('Internal-cycle inspection inconclusive', verdict.diagnostics.map(diagnostic => diagnostic.message).join(' '), 'warning'));
       }
       return;
     }
     if (analysis.type === 'assertion') {
       const verdict = analysis.verdict;
-      if (verdict.kind === 'satisfied') refs.analysisBody.append(analysisResult(`${analysis.name} satisfied`, 'The assertion holds for all executions under the engine’s default fair-choice assumption.', 'safe'));
-      else if (verdict.kind === 'inconclusive') refs.analysisBody.append(analysisResult(`${analysis.name} is inconclusive`, 'The assertion tableau reached the engine’s state limit. No verdict is claimed.', 'warning'));
+      const fairness = verdict.assumptions.fairChoice ? 'Fair choice is enabled.' : 'Fair choice is disabled.';
+      if (verdict.kind === 'satisfied') refs.analysisBody.append(analysisResult(`${analysis.name} satisfied`, `The assertion holds for all executions. ${fairness}`, 'safe'));
+      else if (verdict.kind === 'inconclusive') refs.analysisBody.append(analysisResult(`${analysis.name} is inconclusive`, verdict.diagnostics.map(diagnostic => diagnostic.message).join(' '), 'warning'));
       else {
-        const result = analysisResult(`${analysis.name} violated`, `Counterexample: ${verdict.prefix.length} prefix steps and ${verdict.cycle.length} cycle steps${verdict.stuttering ? ' (terminal stuttering)' : ''}. Fair choice is enabled.`, 'error');
-        result.append(button('Restart counterexample', () => loadWitness(verdict), 'button button-small'));
+        const witness = verdict.witness;
+        const result = analysisResult(`${analysis.name} violated`, `Counterexample: ${witness.prefix.length} prefix steps and ${witness.cycle.length} cycle steps${witness.terminal ? ' (terminal stuttering)' : ''}. ${fairness}`, 'error');
+        result.append(button('Restart counterexample', () => loadWitness(witness), 'button button-small'));
         refs.analysisBody.append(result);
       }
     }

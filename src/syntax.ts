@@ -1,3 +1,5 @@
+import type { WorkBudget } from './resources.js';
+
 export interface Token {
   readonly text: string;
   readonly kind: 'identifier' | 'number' | 'quoted' | 'string' | 'symbol' | 'eof';
@@ -10,17 +12,51 @@ export class FspError extends Error {
   }
 }
 
-export function lex(source: string): Token[] {
+export class UnsupportedConstructError extends FspError {
+  constructor(readonly construct: string, token: Token) {
+    super(`Construct '${construct}' is not supported`, token);
+  }
+}
+
+export class DuplicateDefinitionError extends FspError {}
+
+export class LexError extends FspError {}
+
+export function lex(source: string, control?: WorkBudget, problems?: FspError[]): Token[] {
   const pattern = /\s+|\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|"(?:[^"\\\r\n]|\\.)*"|'[A-Za-z_][\w]*|0[xX][a-fA-F\d]+|\d+|[A-Za-z_][\w]*|<->|->|\.\.|\|\||&&|==|!=|<=|>=|<<|>>|::|<>|\[\]|[()[\]{}.,;:=|+*/%\-!~<>&^\\@#?]/y;
   const tokens: Token[] = [];
   while (pattern.lastIndex < source.length) {
     const offset = pattern.lastIndex;
+    if (problems && source.startsWith('/*', offset) && source.indexOf('*/', offset + 2) === -1) {
+      const text = source.slice(offset);
+      control?.step({ offset, length: text.length });
+      problems.push(new LexError('Unterminated block comment', { text, kind: 'symbol', offset }));
+      pattern.lastIndex = source.length;
+      break;
+    }
     const match = pattern.exec(source);
     if (!match || source.startsWith('/*', offset) && !match[0].endsWith('*/')) {
-      const text = source[offset];
-      throw new FspError(`Unexpected character ${JSON.stringify(text)}`, { text, kind: 'symbol', offset });
+      if (problems && source[offset] === '"') {
+        const newline = source.slice(offset).search(/[\r\n]/);
+        const end = newline === -1 ? source.length : offset + newline;
+        const text = source.slice(offset, end);
+        control?.step({ offset, length: text.length });
+        problems.push(new LexError('Unterminated string literal', { text, kind: 'string', offset }));
+        tokens.push({ text, kind: 'string', offset });
+        pattern.lastIndex = end;
+        continue;
+      }
+      const text = String.fromCodePoint(source.codePointAt(offset)!);
+      const error = new LexError(`Unexpected character ${JSON.stringify(text)}`, { text, kind: 'symbol', offset });
+      if (!problems) throw error;
+      control?.step({ offset, length: text.length });
+      problems.push(error);
+      // A failed sticky RegExp resets lastIndex; advance from the failure offset, not from zero.
+      pattern.lastIndex = offset + text.length;
+      continue;
     }
     const text = match[0];
+    control?.step({ offset, length: text.length });
     if (/^\s|^\/[/\*]/.test(text)) continue;
     const kind = /^\d/.test(text) ? 'number'
       : /^[A-Za-z_]/.test(text) ? 'identifier'
@@ -28,6 +64,7 @@ export function lex(source: string): Token[] {
       : text.startsWith('"') ? 'string' : 'symbol';
     tokens.push({ text, kind, offset });
   }
+  control?.checkCancellation({ offset: source.length, length: 0 });
   tokens.push({ text: '', kind: 'eof', offset: source.length });
   return tokens;
 }
@@ -54,6 +91,8 @@ export interface Domain {
   readonly lower?: Expr;
   readonly upper?: Expr;
   readonly labels?: Label;
+  /** Name token when this domain refers to a previously declared range. */
+  readonly reference?: Token;
 }
 
 export type LabelPart =
@@ -134,6 +173,19 @@ export interface FluentDeclaration {
   readonly initially?: Expr;
 }
 
+type TopLevelDeclarationBody =
+  | { readonly kind: 'constant'; readonly name: Token; readonly value: Expr }
+  | { readonly kind: 'range'; readonly name: Token; readonly value: Domain }
+  | { readonly kind: 'set'; readonly name: Token; readonly value: Label }
+  | { readonly kind: 'definition'; readonly value: Definition }
+  | { readonly kind: 'progress'; readonly value: ProgressDeclaration }
+  | { readonly kind: 'fluent'; readonly value: FluentDeclaration }
+  | { readonly kind: 'assertion'; readonly name: Token; readonly value: FormulaExpr; readonly alphabet?: Label }
+  | { readonly kind: 'unsupported'; readonly construct: string; readonly token: Token; readonly name: Token };
+
+export type TopLevelDeclaration = { readonly start: Token; readonly end: Token } & TopLevelDeclarationBody;
+type PendingTopLevelDeclaration = { readonly start: Token } & TopLevelDeclarationBody;
+
 export interface Program {
   readonly constants: Map<string, Expr>;
   readonly ranges: Map<string, Domain>;
@@ -142,6 +194,22 @@ export interface Program {
   readonly progress: Map<string, ProgressDeclaration>;
   readonly fluents: Map<string, FluentDeclaration>;
   readonly assertions: Map<string, FormulaExpr>;
+  /** Source-ordered declarations, including duplicates and deferred constructs for editor analysis. */
+  readonly declarations: readonly TopLevelDeclaration[];
+}
+
+export interface LanguageSyntax {
+  readonly program: Program;
+  readonly tokens: readonly Token[];
+  readonly problems: readonly FspError[];
+}
+
+/** Recovering editor entry point. Strict compilation continues to use parse(). */
+export function parseForLanguage(source: string, control?: WorkBudget): LanguageSyntax {
+  const problems: FspError[] = [];
+  const tokens = lex(source, control, problems);
+  const program = new Parser(tokens, source, problems, control).program();
+  return { program, tokens, problems };
 }
 
 const precedence = new Map([
@@ -156,18 +224,40 @@ const keywords = new Set([
 const flags = new Set(['compose', 'minimal', 'deterministic', 'property']);
 const formulaPrecedence = new Map([['<->', 1], ['->', 2], ['||', 3], ['&&', 4], ['U', 5], ['W', 5], ['R', 5]]);
 
-export function parse(source: string): Program {
-  return new Parser(lex(source)).program();
+export function parse(source: string, control?: WorkBudget): Program {
+  return new Parser(lex(source, control)).program();
 }
 
 class Parser {
   private cursor = 0;
+  private readonly lineStarts?: readonly boolean[];
+  private readonly deferred: { construct: string; token: Token }[] = [];
   private readonly model: Program = {
     constants: new Map(), ranges: new Map(), sets: new Map(), definitions: new Map(), progress: new Map(),
-    fluents: new Map(), assertions: new Map(),
+    fluents: new Map(), assertions: new Map(), declarations: [],
   };
 
-  constructor(private readonly tokens: readonly Token[]) {}
+  constructor(
+    private readonly tokens: readonly Token[],
+    source?: string,
+    private readonly problems?: FspError[],
+    private readonly control?: WorkBudget,
+  ) {
+    if (source === undefined) return;
+    // Compute declaration-boundary trivia once. Repeatedly slicing each token's line prefix makes
+    // recovery quadratic on a malformed long line, even when most tokens cannot start declarations.
+    const starts = new Array<boolean>(tokens.length);
+    let index = 0;
+    let indentOnly = true;
+    for (let offset = 0; offset <= source.length; offset++) {
+      while (index < tokens.length && tokens[index].offset === offset) starts[index++] = indentOnly;
+      if (offset === source.length) break;
+      const character = source[offset];
+      if (character === '\n') indentOnly = true;
+      else if (indentOnly && character !== ' ' && character !== '\t') indentOnly = false;
+    }
+    this.lineStarts = starts;
+  }
 
   private get current(): Token { return this.tokens[this.cursor]; }
 
@@ -188,92 +278,286 @@ class Parser {
     return token;
   }
 
+  private lineStart(index: number): boolean {
+    return this.lineStarts?.[index] ?? false;
+  }
+
+  private referenceName(): Token {
+    if (this.problems && upper(this.current) && this.tokens[this.cursor + 1].text === '=' && this.lineStart(this.cursor)) {
+      throw new FspError('Expected a process, state, or declaration name', this.current);
+    }
+    return this.name();
+  }
+
   private list<T>(read: () => T, delimiter = ','): T[] {
     const items = [read()];
     while (this.take(delimiter)) items.push(read());
     return items;
   }
 
-  private store<T>(map: Map<string, T>, name: Token, value: T) {
-    if (map.has(name.text)) throw new FspError(`Duplicate definition '${name.text}'`, name);
-    map.set(name.text, value);
+  private store<T>(map: Map<string, T>, name: Token, value: T, declaration: PendingTopLevelDeclaration) {
+    if (map.has(name.text)) {
+      const error = new DuplicateDefinitionError(`Duplicate definition '${name.text}'`, name);
+      if (!this.problems) throw error;
+      this.problems.push(error);
+    } else {
+      map.set(name.text, value);
+    }
+    (this.model.declarations as TopLevelDeclaration[]).push({ ...declaration, end: this.tokens[this.cursor - 1] });
+  }
+
+  private defer(construct: string, token: Token): void {
+    const previous = this.tokens[this.cursor - 1];
+    const end = previous.offset + previous.text.length;
+    const malformed = this.problems?.some(problem => problem instanceof LexError
+      && problem.token.offset >= token.offset && problem.token.offset <= end);
+    if (!malformed) this.deferred.push({ construct, token });
+  }
+
+  private startsDeclaration(index: number): boolean {
+    const token = this.tokens[index];
+    if (['const', 'range', 'set', 'progress', 'menu', 'animation', 'constraint', 'import', 'fluent', 'assert'].includes(token.text)) return true;
+    if (flags.has(token.text)) return true;
+    if (token.text === '||') return upper(this.tokens[index + 1]);
+    if (!upper(token)) return false;
+    if (['=', '->', ',', '|', '||', ':', ';'].includes(this.tokens[index - 1]?.text)) return this.tokens[index + 1]?.text === '=';
+    return true;
+  }
+
+  private recover(start: number): void {
+    const eof = this.tokens.length - 1;
+    if (this.cursor >= eof) {
+      this.cursor = eof;
+      return;
+    }
+    if (this.cursor === start) this.cursor++;
+    for (let index = this.cursor; index < this.tokens.length; index++) {
+      const token = this.tokens[index];
+      if (token.kind === 'eof') {
+        this.cursor = index;
+        return;
+      }
+      this.control?.step({ offset: token.offset, length: token.text.length });
+      if (token.text === '.' && (this.tokens[index + 1].kind === 'eof' || this.startsDeclaration(index + 1))) {
+        this.cursor = index + 1;
+        return;
+      }
+      if (index > start && this.startsDeclaration(index) && this.lineStart(index)) {
+        this.cursor = index;
+        return;
+      }
+    }
   }
 
   program(): Program {
     while (this.current.kind !== 'eof') {
       const declaration = this.current;
-      switch (declaration.text) {
-        case 'const': {
-          this.cursor++;
-          const name = this.name();
-          this.expect('=');
-          this.store(this.model.constants, name, this.expression(8));
-          break;
+      const start = this.cursor;
+      try {
+        switch (declaration.text) {
+          case 'const': {
+            this.cursor++;
+            const name = this.name();
+            this.expect('=');
+            const value = this.expression(8);
+            this.store(this.model.constants, name, value, { start: declaration, kind: 'constant', name, value });
+            break;
+          }
+          case 'range': {
+            this.cursor++;
+            const name = this.name();
+            this.expect('=');
+            const lower = this.expression(8);
+            this.expect('..');
+            const value: Domain = { token: name, lower, upper: this.expression(8) };
+            this.store(this.model.ranges, name, value, { start: declaration, kind: 'range', name, value });
+            break;
+          }
+          case 'set': {
+            this.cursor++;
+            const name = this.name();
+            this.expect('=');
+            const value = [this.labelSet()];
+            this.store(this.model.sets, name, value, { start: declaration, kind: 'set', name, value });
+            break;
+          }
+          case 'progress': {
+            this.cursor++;
+            const name = this.name();
+            const domains = this.domains();
+            this.expect('=');
+            const condition = this.take('if') ? this.label() : undefined;
+            if (condition) this.expect('then');
+            const value: ProgressDeclaration = { name, domains, condition, actions: this.label() };
+            this.store(this.model.progress, name, value, { start: declaration, kind: 'progress', value });
+            break;
+          }
+          case 'menu': {
+            this.cursor++;
+            const name = this.name();
+            this.expect('=');
+            this.label();
+            this.defer('menu', declaration);
+            (this.model.declarations as TopLevelDeclaration[]).push({ start: declaration, end: this.tokens[this.cursor - 1], kind: 'unsupported', construct: 'menu', token: declaration, name });
+            break;
+          }
+          case 'animation': {
+            this.cursor++;
+            const name = this.animation();
+            this.defer('animation', declaration);
+            (this.model.declarations as TopLevelDeclaration[]).push({ start: declaration, end: this.tokens[this.cursor - 1], kind: 'unsupported', construct: 'animation', token: declaration, name });
+            break;
+          }
+          case 'constraint': {
+            this.cursor++;
+            const name = this.constraint();
+            this.defer('constraint', declaration);
+            (this.model.declarations as TopLevelDeclaration[]).push({ start: declaration, end: this.tokens[this.cursor - 1], kind: 'unsupported', construct: 'constraint', token: declaration, name });
+            break;
+          }
+          case 'import': {
+            this.cursor++;
+            const name = this.name();
+            this.expect('=');
+            if (this.current.kind !== 'string') throw new FspError('Expected a quoted AUT filename', this.current);
+            this.cursor++;
+            this.defer('import', declaration);
+            (this.model.declarations as TopLevelDeclaration[]).push({ start: declaration, end: this.tokens[this.cursor - 1], kind: 'unsupported', construct: 'import', token: declaration, name });
+            break;
+          }
+          case 'fluent': {
+            this.cursor++;
+            const name = this.name();
+            const domains = this.domains();
+            this.expect('=');
+            this.expect('<');
+            const starts = this.label();
+            this.expect(',');
+            const ends = this.label();
+            this.expect('>');
+            const initially = this.take('initially') ? this.expression(9) : undefined;
+            const value: FluentDeclaration = { name, domains, starts, ends, initially };
+            this.store(this.model.fluents, name, value, { start: declaration, kind: 'fluent', value });
+            break;
+          }
+          case 'assert':
+            this.cursor++;
+            this.assertion(declaration);
+            break;
+          default: {
+            const value = this.definition();
+            this.store(this.model.definitions, value.name, value, { start: declaration, kind: 'definition', value });
+          }
         }
-        case 'range': {
-          this.cursor++;
-          const name = this.name();
-          this.expect('=');
-          const lower = this.expression(8);
-          this.expect('..');
-          this.store(this.model.ranges, name, { token: name, lower, upper: this.expression(8) });
-          break;
-        }
-        case 'set': {
-          this.cursor++;
-          const name = this.name();
-          this.expect('=');
-          this.store(this.model.sets, name, [this.labelSet()]);
-          break;
-        }
-        case 'progress': {
-          this.cursor++;
-          const name = this.name();
-          const domains = this.domains();
-          this.expect('=');
-          const condition = this.take('if') ? this.label() : undefined;
-          if (condition) this.expect('then');
-          this.store(this.model.progress, name, { name, domains, condition, actions: this.label() });
-          break;
-        }
-        case 'menu':
-          this.cursor++;
-          this.name();
-          this.expect('=');
-          this.label();
-          break;
-        case 'fluent': {
-          this.cursor++;
-          const name = this.name();
-          const domains = this.domains();
-          this.expect('=');
-          this.expect('<');
-          const starts = this.label();
-          this.expect(',');
-          const ends = this.label();
-          this.expect('>');
-          const initially = this.take('initially') ? this.expression(9) : undefined;
-          this.store(this.model.fluents, name, { name, domains, starts, ends, initially });
-          break;
-        }
-        case 'assert':
-          this.cursor++;
-          this.assertion();
-          break;
-        default: {
-          const definition = this.definition();
-          this.store(this.model.definitions, definition.name, definition);
-        }
+      } catch (error) {
+        if (!this.problems || !(error instanceof FspError)) throw error;
+        this.problems.push(error);
+        this.recover(start);
       }
+    }
+    for (const deferred of this.deferred) {
+      const error = new UnsupportedConstructError(deferred.construct, deferred.token);
+      if (!this.problems) throw error;
+      this.problems.push(error);
     }
     return this.model;
   }
 
-  private assertion() {
+  private animation(): Token {
     const name = this.name();
     this.expect('=');
-    this.store(this.model.assertions, name, this.formula());
-    if (this.take('+')) this.label();
+    if (this.current.kind !== 'string') throw new FspError('Expected a quoted animation filename', this.current);
+    this.cursor++;
+    if (this.take('target')) this.name();
+    if (this.take('compose')) {
+      this.expect('{');
+      this.animationPart();
+      while (this.take('||')) this.animationPart();
+      this.expect('}');
+    }
+    if (this.take('actions')) this.relabels();
+    if (this.take('controls')) this.relabels();
+    return name;
+  }
+
+  private animationPart() {
+    this.name();
+    if (this.take('/')) this.relabels();
+  }
+
+  private constraint(): Token {
+    const name = this.name();
+    if (this.take('(')) {
+      this.list(() => {
+        const name = this.name();
+        this.expect('=');
+        this.expression();
+      });
+      this.expect(')');
+    }
+    this.expect('=');
+    this.constraintUnary();
+    if (this.take('+')) this.labelSet();
+    return name;
+  }
+
+  private constraintUnary() {
+    const token = this.current;
+    if (['!', 'X', '<>', '[]'].includes(token.text)) {
+      this.cursor++;
+      this.constraintUnary();
+      return;
+    }
+    if (token.text === 'forall' || token.text === 'exists') {
+      this.cursor++;
+      if (!this.domains().length) throw new FspError('Expected at least one quantifier range', this.current);
+      this.constraintUnary();
+      return;
+    }
+    if (this.take('(')) {
+      this.constraintOr();
+      this.expect(')');
+      return;
+    }
+    if (this.take('rigid')) {
+      this.expression();
+      return;
+    }
+    if (upper(token)) {
+      this.cursor++;
+      this.domains();
+      if (this.take('(')) {
+        this.list(() => this.expression());
+        this.expect(')');
+      }
+      return;
+    }
+    this.label();
+  }
+
+  private constraintAnd() {
+    this.constraintUnary();
+    while (this.take('&&')) this.constraintUnary();
+  }
+
+  private constraintBinary() {
+    this.constraintAnd();
+    if (['U', 'W', '->', '<->'].includes(this.current.text)) {
+      this.cursor++;
+      this.constraintAnd();
+    }
+  }
+
+  private constraintOr() {
+    this.constraintBinary();
+    while (this.take('||')) this.constraintBinary();
+  }
+
+  private assertion(start: Token) {
+    const name = this.name();
+    this.expect('=');
+    const value = this.formula();
+    this.store(this.model.assertions, name, value, { start, kind: 'assertion', name, value, alphabet: this.take('+') ? this.label() : undefined });
   }
 
   private formula(minimum = 1): FormulaExpr {
@@ -348,7 +632,11 @@ class Parser {
   private relabels(): Relabel[] {
     this.expect('{');
     const rules = this.list<Relabel>(() => {
-      if (this.take('forall')) return { kind: 'forall', domains: this.domains(), rules: this.relabels() };
+      if (this.take('forall')) {
+        const domains = this.domains();
+        if (!domains.length) throw new FspError('Expected at least one relabel range', this.current);
+        return { kind: 'forall', domains, rules: this.relabels() };
+      }
       const to = this.label();
       this.expect('/');
       return { kind: 'pair', to, from: this.label() };
@@ -377,11 +665,11 @@ class Parser {
       return { kind: 'choice', branches };
     }
     const sequence: Call[] = [];
-    let name = this.name();
+    let name = this.referenceName();
     while (this.current.text === '(' || this.current.text === ';') {
       sequence.push({ name, args: this.args() });
       this.expect(';');
-      name = this.name();
+      name = this.referenceName();
     }
     const indices = [];
     while (this.take('[')) {
@@ -432,7 +720,7 @@ class Parser {
       this.expect(')');
       part = { kind: 'group', children, prefix, access };
     } else {
-      part = { kind: 'call', name: this.name(), args: this.args(), prefix, access };
+      part = { kind: 'call', name: this.referenceName(), args: this.args(), prefix, access };
     }
     return { ...part, relabel: this.take('/') ? this.relabels() : undefined };
   }
@@ -472,7 +760,8 @@ class Parser {
       this.cursor++;
       return { kind: 'set', token, labels: [labels], except: allowDifference ? this.setDifference() : undefined };
     }
-    const labels = this.current.text === '}' ? [] : this.list(() => this.label());
+    if (this.current.text === '}') throw new FspError('Expected a nonempty set of action labels', this.current);
+    const labels = this.list(() => this.label());
     this.expect('}');
     return { kind: 'set', token, labels, except: allowDifference ? this.setDifference() : undefined };
   }
@@ -503,8 +792,8 @@ class Parser {
     const named = this.model.ranges.get(this.current.text);
     let body: Omit<Domain, 'token' | 'variable'>;
     if (named) {
+      body = { ...named, global: true, reference: this.current };
       this.cursor++;
-      body = { ...named, global: true };
     } else if (this.current.text === '{' || this.model.sets.has(this.current.text)) {
       body = { labels: [this.labelSet()] };
     } else {
@@ -525,6 +814,9 @@ class Parser {
   }
 
   private operand(): Expr {
+    if (this.problems && upper(this.current) && this.tokens[this.cursor + 1].text === '=' && this.lineStart(this.cursor)) {
+      throw new FspError('Expected an expression', this.current);
+    }
     const token = this.tokens[this.cursor++];
     switch (token.text) {
       case '+': case '-': case '!': case '~':

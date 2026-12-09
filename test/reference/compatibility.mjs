@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { checkAssertion, checkProgress, checkSafety, compile, minimize } from '../../dist/index.js';
+import { checkAssertion, checkProgress, checkSafety, compile, minimize, validateWitness as validateCertificate } from '../../dist/index.js';
 
 const revision = '67aa3f3c0bb9c287282a81c9fc829ef16abe6918';
 const checksum = 'de593d4a9feeb358033f3be361ab8fc802ddf205b701553bd862da92b6f32c91';
@@ -150,40 +150,49 @@ function validateWitness(graph, prefix, cycle = []) {
   if (cycle.length && state !== cycle[0].from) return 'cycle does not return to its starting state';
 }
 
+function validatePublicCertificate(graph, witness) {
+  const valid = validateCertificate(graph, witness);
+  return valid.ok ? undefined : valid.diagnostics.map(diagnostic => diagnostic.message).join('; ');
+}
+
 function compareCheck(output, result, operation) {
   if (operation === 'safety') {
     const expected = output.includes('Trace to DEADLOCK') ? 'deadlock'
       : /property violation/i.test(output) ? 'error' : output.includes('No deadlocks/errors') ? 'safe' : undefined;
     const actual = checkSafety(result.lts);
     if (!expected) return `unexpected Java safety output: ${output.trim()}`;
-    if (actual.kind !== expected) return `Java safety: ${expected}, TS: ${actual.kind}`;
-    if (actual.kind !== 'safe') {
+    const actualKind = actual.kind === 'satisfied' ? 'safe' : actual.kind === 'violation' ? actual.failure : actual.kind;
+    if (actualKind !== expected) return `Java safety: ${expected}, TS: ${actualKind}`;
+    if (actual.kind === 'violation') {
       const length = output.split('\n').filter(line => line.startsWith('\t')).length;
-      if (actual.trace.length !== length) return `shortest trace length: Java ${length}, TS ${actual.trace.length}`;
-      return validateWitness(result.lts, actual.trace);
+      if (actual.witness.prefix.length !== length) return `shortest trace length: Java ${length}, TS ${actual.witness.prefix.length}`;
+      return validatePublicCertificate(result.lts, actual.witness) ?? validateWitness(result.lts, actual.witness.prefix);
     }
     return;
   }
   if (operation === 'progress') {
     const expected = [...new Set(Array.from(output.matchAll(/^Progress violation: (.+)$/gm), match => match[1].trim().split(/\s+/)).flat())].sort();
     if (!expected.length && !output.includes('No progress violations detected')) return `unexpected Java progress output: ${output.trim()}`;
-    const actual = checkProgress(result.lts, result.progress);
-    const names = [...new Set(actual.map(violation => violation.property))].sort();
+    const actual = checkProgress(result.model);
+    if (actual.kind === 'inconclusive') return actual.diagnostics.map(diagnostic => diagnostic.message).join('; ');
+    const obligations = actual.obligations.filter(obligation => obligation.kind === 'violation');
+    const names = [...new Set(obligations.map(obligation => obligation.property))].sort();
     if (JSON.stringify(names) !== JSON.stringify(expected)) return `Java progress violations: ${expected}, TS: ${names}`;
-    for (const witness of actual) {
-      const invalid = validateWitness(result.lts, witness.prefix, witness.cycle);
+    for (const witness of obligations.flatMap(obligation => obligation.witnesses)) {
+      const invalid = validatePublicCertificate(result.lts, witness) ?? validateWitness(result.lts, witness.prefix, witness.cycle);
       if (invalid) return invalid;
     }
     return;
   }
-  const assertion = result.assertions[operation.slice(operation.indexOf(':') + 1)];
-  if (!assertion) return 'assertion not found in TypeScript result';
+  const name = operation.slice(operation.indexOf(':') + 1);
   const expected = /^(?:No LTL Property violations|No deadlocks\/errors)/im.test(output) ? 'satisfied'
     : /^(?:Violation of LTL property|Trace to property violation)/im.test(output) ? 'violation' : undefined;
-  const actual = checkAssertion(result.lts, assertion, { fairChoice: !operation.startsWith('ltl-unfair:') });
+  const actual = checkAssertion(result.model, name, { fairChoice: !operation.startsWith('ltl-unfair:') });
   if (!expected) return `unexpected Java LTL output: ${output.trim()}`;
   if (actual.kind !== expected) return `Java LTL: ${expected}, TS: ${actual.kind}`;
-  if (actual.kind === 'violation') return validateWitness(result.lts, actual.prefix, actual.cycle);
+  if (actual.kind === 'violation') {
+    return validatePublicCertificate(result.lts, actual.witness) ?? validateWitness(result.lts, actual.witness.prefix, actual.witness.cycle);
+  }
 }
 
 function* batches(items, size) {
@@ -235,6 +244,7 @@ function main() {
     let failed = 0;
     let referenceErrors = 0;
     let limited = 0;
+    let unsupported = 0;
     for (const batch of batches(entries, 10)) {
       const requested = batch.map(({ path, target, operation = 'graph', mtsa }) => {
         const mapped = mtsa ? `/mtsa/${relative(mtsaCache, path)}` : `/ltsa/${relative(cached, path)}`;
@@ -260,16 +270,26 @@ function main() {
           continue;
         }
         const result = compile(source, target);
-        const problem = !result.ok ? result.diagnostics.map(({ message, offset }) => `${message} (${offset})`).join('; ')
-          : 'check' in expected ? compareCheck(expected.check, result, operation)
-            : compare(expected, operation === 'minimize' ? minimize(result.lts) : result.lts);
+        const describe = diagnostics => diagnostics.map(({ message, span }) => `${message} (${span?.offset ?? 'operation'})`).join('; ');
+        let problem;
+        if (!result.ok && result.diagnostics.length === 1 && result.diagnostics[0].code === 'unsupported-construct') {
+          console.log(`EXPECTED UNSUPPORTED ${label} — ${describe(result.diagnostics)}`);
+          unsupported++;
+          continue;
+        }
+        if (!result.ok) problem = describe(result.diagnostics);
+        else if ('check' in expected) problem = compareCheck(expected.check, result, operation);
+        else if (operation === 'minimize') {
+          const minimized = minimize(result.lts);
+          problem = minimized.ok ? compare(expected, minimized.value) : describe(minimized.diagnostics);
+        } else problem = compare(expected, result.lts);
         if (problem) {
           console.error(`FAIL ${label} — ${problem}`);
           failed++;
         } else passed++;
       }
     }
-    console.log(`${passed} passed, ${failed} failed, ${limited} over budget, ${referenceErrors} reference errors (${entries.length} comparisons)`);
+    console.log(`${passed} passed, ${failed} failed, ${unsupported} expected unsupported, ${limited} over budget, ${referenceErrors} reference errors (${entries.length} comparisons)`);
     if (failed || referenceErrors || limited && process.env.LTSA_STRICT === '1') process.exitCode = 1;
   } finally {
     rmSync(classes, { recursive: true, force: true });

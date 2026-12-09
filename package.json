@@ -3,8 +3,14 @@
   "version": "0.1.0",
   "type": "module",
   "exports": {
-    "types": "./dist/index.d.ts",
-    "default": "./dist/index.js"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./language": {
+      "types": "./dist/language/index.d.ts",
+      "default": "./dist/language/index.js"
+    }
   },
   "files": [
     "dist"
@@ -12,6 +18,7 @@
   "scripts": {
     "build": "tsc",
     "test": "npm run build && node --test test/*.test.mjs",
+    "test:package": "npm run build && node test/package-consumer.mjs",
     "test:compat": "npm run build && node test/reference/compatibility.mjs",
     "test:web": "npm run prototype && node --test test/browser/workbench.mjs",
     "prototype": "npm run build && node prototype/build.mjs"
