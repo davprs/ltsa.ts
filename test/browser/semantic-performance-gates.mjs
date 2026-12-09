@@ -189,11 +189,9 @@ export function registerSemanticPerformanceGates({ browser: getBrowser, baseUrl:
     const { fixturePath, fixtureBytes, fixtureSha256, downloadedDuringSetup } = await loadMediumFixture();
     const source = fixtureBytes.toString('latin1');
     await withPage(t, getBrowser(), 'performance-medium-safety', { url: `${getBaseUrl()}#/workbench`, allowedBasePath: '/ltsa.ts/' }, async (page, session) => {
-      await setSource(page, source);
-      await page.$eval('[data-testid="target-input"]', input => {
-        input.value = 'DINERS';
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-      });
+      // Discover the controlled target options before the measured trials.
+      await compileModel(page, { source, states: 7_774, transitions: 34_240, target: 'DINERS', timeout: 30_000 });
+      await page.select('[data-testid="target-input"]', 'DINERS');
       const trials = [];
       for (let index = 0; index < 10; index++) {
         if (index > 0) {

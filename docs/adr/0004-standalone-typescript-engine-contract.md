@@ -50,7 +50,7 @@ A successful source compilation returns:
 
 If composition exceeds a limit, source compilation can still succeed with components and an explicit inconclusive composition result. It never returns a partial composed LTS. Component animation remains available from the model. Checks that require the original graph report that it is unavailable rather than silently substituting components or performing an unrequested exhaustive composition.
 
-The default target remains the explicitly supplied target, otherwise the first composition in source order, otherwise the first process. There is no ambient current source or target.
+The default target remains the explicitly supplied target, otherwise the first composition in source order, otherwise the first process. `CompileOptions.automaticTarget: 'last'` lets a host explicitly prefer the last composition without changing that API default; an explicit target always wins, and the no-composition fallback remains the first process. The workbench uses this opt-in preference while retaining **Automatic** as the persisted UI choice and using the resolved model target for subsequent Worker operations. There is no ambient current source or target.
 
 ### 3. Common diagnostics and discriminated results
 

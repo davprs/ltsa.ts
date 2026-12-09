@@ -1,7 +1,7 @@
 import type { Lts, Transition } from '../../src/graph-document.js';
 
-export const MAX_AUTOMATIC_STATES = 80;
-export const MAX_AUTOMATIC_TRANSITIONS = 280;
+export const MAX_AUTOMATIC_STATES = 200;
+export const MAX_AUTOMATIC_TRANSITIONS = 1000;
 export const TRANSITION_PAGE_SIZE = 400;
 
 export type GraphRenderMode = 'dagre' | 'text';

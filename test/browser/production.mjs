@@ -179,7 +179,7 @@ test('release artifacts are self-contained, hashed, and within the ADR byte budg
         large: 'generated, exactly 256 KiB/10,000 lines; hash in performance-language-large/report.json',
         medium: 'pinned DiningPhilosophers.lts; hash in performance-medium-safety/report.json',
         heavy: 'generated 100,000 states/500,000 transitions; hash and explicit setup override in performance-heavy-safety/report.json',
-        visual: 'generated 80 states/280 transitions; timing in performance-graph-layout/report.json',
+        visual: 'generated 200 states/1000 transitions; timing in performance-graph-layout/report.json',
         textualFallback: 'existing 1100-range model; evidence in textual-fallback/',
       },
     },
@@ -293,7 +293,30 @@ test('graph transformations, independent traversal, stable overlays, and semanti
     const original = await compileModel(page, { source: MINIMAL_SOURCE, states: 3, transitions: 4, target: 'CHOICE' });
     assert.equal(original.mode, 'dagre');
     assert.ok(await page.$('.graph-canvas canvas'), 'Dagre/Cytoscape did not draw a real canvas');
+    await clickControl(page, /^Full screen$/, '.graph-renderer .viewport-controls button');
+    await page.waitForFunction(() => document.fullscreenElement?.classList.contains('graph-renderer'));
+    assert.equal(await page.$eval('.graph-renderer', graph => graph.getAttribute('data-layout-revision')), original.layoutRevision,
+      'fullscreen entry must not rerun Dagre');
+    await page.waitForFunction(() => [...document.querySelectorAll('.graph-renderer .viewport-controls button')]
+      .some(button => button.textContent.trim() === 'Exit full screen' && button.getClientRects().length > 0));
+    await clickControl(page, /^Exit full screen$/, '.graph-renderer .viewport-controls button');
+    await page.waitForFunction(() => document.fullscreenElement === null);
+    assert.equal(await page.$eval('.graph-renderer', graph => graph.getAttribute('data-layout-revision')), original.layoutRevision,
+      'fullscreen exit must not rerun Dagre');
+    await page.$eval('.graph-renderer', graph => {
+      graph.requestFullscreen = () => Promise.reject(new Error('permission denied by test'));
+    });
+    await clickControl(page, /^Full screen$/, '.graph-renderer .viewport-controls button');
+    await page.waitForFunction(() => document.querySelector('.fullscreen-error')?.textContent.includes('permission denied by test'));
+    assert.match(await page.$eval('.fullscreen-error', status => status.textContent), /^Full screen is unavailable:/);
+    assert.equal(await page.$eval('.graph-renderer', graph => graph.getAttribute('data-layout-revision')), original.layoutRevision,
+      'rejected fullscreen entry must not rerun Dagre');
+    assert.equal(await page.evaluate(() => document.fullscreenElement), null);
+
     await clickControl(page, /^Text graph and state actions/);
+    assert.equal(await page.$eval('.transition-details', details => details.open), false, 'transition text starts collapsed');
+    await clickControl(page, /^Directed labelled transitions/, '.text-equivalent summary');
+    await page.waitForSelector('.transition-details[open] tbody');
     await page.waitForFunction(() => {
       const text = document.querySelector('.text-equivalent')?.innerText ?? '';
       return ['left', 'right', 'pulse'].every(action => text.includes(action))
@@ -374,7 +397,10 @@ test('Safety and Progress expose replayable, provenance-checked witnesses', { ti
     await page.waitForSelector('.trace-history');
     await clickControl(page, /^Trace history/);
     assert.match(await page.$eval('.trace-controls', controls => controls.innerText), /start/);
-    assert.ok(await page.$('.text-graph tr[data-overlays~="witness"]'), 'the witness overlay must have a textual equivalent');
+    await clickControl(page, /^Text graph and state actions/);
+    await clickControl(page, /^Directed labelled transitions/, '.text-equivalent summary');
+    await page.waitForSelector('.text-equivalent[open] .transition-details[open] tr[data-overlays~="witness"]', { visible: true });
+    assert.ok(await page.$('.text-graph tr[data-overlays~="witness"]'), 'the witness overlay must have a visible textual equivalent');
     assert.equal(await page.$eval('.graph-renderer', graph => graph.getAttribute('data-layout-revision')), compiled.layoutRevision);
 
     await selectInspector(page, 'exports');
@@ -393,10 +419,7 @@ test('Safety and Progress expose replayable, provenance-checked witnesses', { ti
 DECIDE = (ignore -> LOOP | answer -> DECIDE),
 LOOP = (retry -> LOOP).
 progress ANSWER = {answer}`;
-    await page.$eval('[data-testid="target-input"]', input => {
-      input.value = '';
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    });
+    await page.select('[data-testid="target-input"]', '');
     await compileModel(page, { source: progressSource, states: 3, transitions: 4, target: 'POLLER' });
     const progress = await runCheck(page, 'progress');
     assert.equal(progress.kind, 'violation');
@@ -741,23 +764,25 @@ test('component animation remains available at an inconclusive composition limit
   });
 });
 
-test('automatic target discovery leads to the fully synchronized coffee-machine composition', { timeout: 90_000 }, async t => {
+test('controlled target selection defaults to the fully synchronized last composition', { timeout: 90_000 }, async t => {
   await withPage(t, browser, 'target-discovery-synchronization', { url: `${server.baseUrl}#/workbench`, allowedBasePath: '/ltsa.ts/' }, async page => {
     const labels = scope => page.$$eval(`${scope} .action-list button code`, elements => elements.map(element => element.textContent));
-    const setTarget = async target => {
-      await page.$eval('[data-testid="target-input"]', (input, value) => {
-        input.value = value;
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-      }, target);
-    };
-    await compileModel(page, { source: COFFEE_MACHINE_SOURCE, states: 100, transitions: 260, target: 'USERS' });
-    assert.match(await page.$eval('.analysis-notice', notice => notice.textContent), /Automatic selection uses the first composition/);
-    assert.match(await page.$eval('#target-help', help => help.textContent), /discovered targets/);
-    const discovered = await page.$$eval('#available-targets option', options => options.map(option => option.value));
+    await setSource(page, COFFEE_MACHINE_SOURCE);
+    assert.equal(await page.$eval('[data-testid="target-input"]', input => input.tagName), 'SELECT');
+    assert.equal(await page.$eval('[data-testid="target-input"]', input => input.value), '', 'Automatic remains selected before discovery');
+
+    await compileModel(page, { states: 118, transitions: 468, target: 'COFFEE_MACHINE_AND_USERS' });
+    assert.match(await page.$eval('.analysis-notice', notice => notice.textContent), /Automatic selection picked COFFEE_MACHINE_AND_USERS with the last-composition preference/);
+    assert.equal(await page.$eval('[data-testid="target-input"]', input => input.value), '', 'the automatic choice is not converted into an explicit target');
+    assert.match(await page.$eval('#target-help', help => help.textContent), /COFFEE_MACHINE_AND_USERS/);
+    const discovered = await page.$$eval('[data-testid="target-input"] option', options => options.map(option => option.value));
     assert.ok(discovered.includes('USERS'));
     assert.ok(discovered.includes('COFFEE_MACHINE_AND_USERS'));
+    assert.equal(await page.$('[data-testid="target-input"][list]'), null, 'targets do not accept arbitrary free text');
 
-    await setTarget('COFFEE_MACHINE_AND_USERS');
+    await page.select('[data-testid="target-input"]', 'USERS');
+    await compileModel(page, { states: 100, transitions: 260, target: 'USERS' });
+    await page.select('[data-testid="target-input"]', 'COFFEE_MACHINE_AND_USERS');
     await compileModel(page, { states: 118, transitions: 468, target: 'COFFEE_MACHINE_AND_USERS' });
     for (const [user, want] of [['a', 'a.want_coffee'], ['b', 'b.want_tea']]) {
       const other = user === 'a' ? 'b' : 'a';
@@ -771,6 +796,8 @@ test('automatic target discovery leads to the fully synchronized coffee-machine 
     }
 
     await selectInspector(page, 'animation');
+    assert.equal(await page.$eval('#inspector-tab-graph', tab => tab.getAttribute('aria-selected')), 'true');
+    assert.equal(await page.$('#inspector-tab-animation'), null, 'animation is a visualization option, not a separate inspector');
     await clickControl(page, /^Start synchronized animation$/);
     await page.waitForSelector('.animation-controls');
     for (const [user, want] of [['a', 'a.want_coffee'], ['b', 'b.want_tea']]) {
@@ -786,6 +813,30 @@ test('automatic target discovery leads to the fully synchronized coffee-machine 
   });
 });
 
+test('Save now persists the current determinization draft and confirms a successful write', { timeout: 90_000 }, async t => {
+  await withPage(t, browser, 'determinization-save-now', {
+    url: `${server.baseUrl}#/workbench?example=determinization&lesson=transformations`, allowedBasePath: '/ltsa.ts/',
+  }, async page => {
+    await compileModel(page, { states: 6, transitions: 6, target: 'P' });
+    await clickControl(page, /^Determinized$/, '.graph-view-tabs button');
+    await page.waitForFunction(() => [...document.querySelectorAll('.graph-view-tabs button')]
+      .find(button => button.textContent.trim() === 'Determinized')?.getAttribute('aria-pressed') === 'true');
+    const modifiedSource = `${await sourceText(page)}\n// Saved explicitly from the determinization example.`;
+    await setSource(page, modifiedSource);
+    await saveNow(page);
+    assert.equal((await storedActiveDocument(page)).source, modifiedSource, 'Save now must flush the current editor source');
+    assert.equal((await storedActiveDocument(page)).modifiedFromExample, true);
+    assert.ok(await page.$('.toast'), 'a successful explicit save must provide visible confirmation');
+    assert.match(await page.$eval('.toast', toast => toast.textContent), /Saved locally/);
+    await page.reload({ waitUntil: 'load' });
+    await waitForWorkbench(page);
+    await page.waitForSelector('[role="dialog"]');
+    await clickControl(page, /^Resume modified draft$/);
+    await page.waitForFunction(() => !document.querySelector('[role="dialog"]'));
+    assert.equal(await sourceText(page), modifiedSource);
+  });
+});
+
 test('source, target, named models, UTF-8/Latin-1 imports, and invalid drafts round-trip', { timeout: 90_000 }, async t => {
   await withPage(t, browser, 'persistence-roundtrip', { url: `${server.baseUrl}#/workbench`, allowedBasePath: '/ltsa.ts/' }, async (page, session) => {
     const savedSource = '// Café 😀 source survives exactly\nSAVED = (open -> close -> SAVED).';
@@ -794,11 +845,8 @@ test('source, target, named models, UTF-8/Latin-1 imports, and invalid drafts ro
       input.value = 'Acceptance UTF8';
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    await page.focus('[data-testid="target-input"]');
-    await page.keyboard.down('Control');
-    await page.keyboard.press('KeyA');
-    await page.keyboard.up('Control');
-    await page.keyboard.sendCharacter('SAVED');
+    await compileModel(page, { target: 'SAVED' });
+    await page.select('[data-testid="target-input"]', 'SAVED');
     await saveNow(page);
     assert.deepEqual(await storedActiveDocument(page), {
       id: (await storedActiveDocument(page)).id,
@@ -1186,6 +1234,10 @@ Q = (finish -> END | fail -> ERROR | return_to_start -> P) \\ {hidden_loop}.`;
     assert.equal((await session.layoutRecords()).length, layoutsBeforeReplay, 'replay must not run Dagre');
     assert.ok(replay.nodes.some(node => node.classes.includes('overlay-current') && /C/.test(node.label)));
     assert.ok(replay.nodes.some(node => node.classes.includes('overlay-trace') && /T/.test(node.label)));
+    await clickControl(page, /^Text graph and state actions/);
+    await clickControl(page, /^Directed labelled transitions/, '.text-equivalent summary');
+    await page.waitForSelector('.text-equivalent[open] .transition-details[open] [data-overlays~="current"]', { visible: true });
+    await page.waitForSelector('.text-equivalent[open] .transition-details[open] [data-overlays~="trace"]', { visible: true });
     assert.ok(await page.$('.text-graph [data-overlays~="current"]'));
     assert.ok(await page.$('.text-graph [data-overlays~="trace"]'));
 
@@ -1263,6 +1315,7 @@ test('200% desktop-density reflow keeps the compiled workbench and text graph op
     const source = 'P = (a_very_long_action_label_that_must_wrap_or_scroll_safely -> Q | hidden_step -> P),\nQ = (return_to_the_initial_state -> P | finish -> END) \\ {hidden_step}.';
     await compileModel(page, { source, states: 3, transitions: 4, target: 'P' });
     await clickControl(page, /^Text graph and state actions/);
+    await clickControl(page, /^Directed labelled transitions/);
     const dimensions = await page.evaluate(() => ({
       cssViewportWidth: innerWidth,
       cssViewportHeight: innerHeight,
@@ -1334,9 +1387,11 @@ test('keyboard focus, dialog management, Chrome accessibility tree, and initial 
     const tree = await captureAccessibilityTree(session, 'workbench');
     assert.ok(tree.some(node => node.role === 'main'));
     assert.ok(tree.some(node => node.role === 'textbox' && node.name === 'FSP source editor'));
-    for (const name of ['Graph & trace', 'Checks', 'Animate', 'Exports']) {
+    for (const name of ['Graph & trace', 'Checks', 'Exports']) {
       assert.ok(tree.some(node => node.role === 'tab' && node.name === name), `accessibility tree is missing the ${name} tab`);
     }
+    assert.ok(tree.some(node => node.role === 'button' && node.name === 'Component animation'));
+    assert.ok(!tree.some(node => node.role === 'tab' && node.name === 'Animate'));
 
     await clickControl(page, /^Models$/);
     await page.waitForSelector('[role="dialog"][aria-modal="true"]');
@@ -1354,6 +1409,23 @@ test('keyboard focus, dialog management, Chrome accessibility tree, and initial 
   });
 });
 
+test('200-state/1000-transition graphs use automatic layout at the new inclusive boundary', { timeout: 90_000 }, async t => {
+  await withPage(t, browser, 'graph-layout-200-1000', { url: `${server.baseUrl}#/workbench`, allowedBasePath: '/ltsa.ts/' }, async page => {
+    const source = `P = S[0],
+S[n:0..199] =
+  (a[n] -> S[n]
+  |b[n] -> S[n]
+  |c[n] -> S[n]
+  |d[n] -> S[n]
+  |when n == 0 extra[n] -> S[n]
+  |when n < 199 next[n] -> S[n+1]).`;
+    const graph = await compileModel(page, { source, states: 200, transitions: 1000, target: 'P' });
+    assert.equal(graph.mode, 'dagre');
+    assert.ok(await page.$('.graph-canvas canvas'));
+    assert.equal(await page.$eval('.graph-renderer', element => element.getAttribute('data-layout-revision')), '1');
+  });
+});
+
 test('1100-range textual fallback is complete and visible within the one-second ADR gate', { timeout: 90_000 }, async t => {
   await withPage(t, browser, 'textual-fallback', { url: `${server.baseUrl}#/workbench`, allowedBasePath: '/ltsa.ts/' }, async (page, session) => {
     await page.$eval('.model-name input', input => {
@@ -1368,7 +1440,9 @@ COUNT[i:N] = (when i < LIMIT next[i] -> COUNT[i+1]).`;
     assert.equal(graph.mode, 'text');
     assert.ok(graph.elapsedMs <= ADR_GATES.textualFallbackVisibleMs, `textual fallback took ${graph.elapsedMs.toFixed(1)} ms; ADR gate is 1000 ms`);
     assert.equal(await page.$('.graph-canvas'), null);
-    assert.match(await page.$eval('.fallback-note', note => note.innerText), /limited to 80 states and 280 transitions/);
+    assert.match(await page.$eval('.fallback-note', note => note.innerText), /limited to 200 states and 1000 transitions/);
+    await clickControl(page, /^Directed labelled transitions/);
+    await page.waitForSelector('.transition-details[open] tbody tr');
     assert.match(await page.$eval('.page-status', status => status.textContent), /Showing transitions 1–400 of 1100/);
     assert.ok(await page.$eval('.text-graph tbody', body => body.querySelectorAll('tr').length) <= 400);
     await selectInspector(page, 'exports');
@@ -1434,21 +1508,23 @@ test('standalone file:// starts both real Blob Workers offline and matches Pages
   });
 });
 
-test('80-state/280-transition Dagre layout and replay overlays meet their ADR p95 gates', { timeout: 120_000 }, async t => {
+test('200-state/1000-transition Dagre layout and replay overlays meet their ADR p95 gates', { timeout: 300_000 }, async t => {
   await withPage(t, browser, 'performance-graph-layout', { url: `${server.baseUrl}#/workbench`, allowedBasePath: '/ltsa.ts/' }, async (page, session) => {
     const sourceFor = revision => `P = S[0],
-S[n:0..79] =
+S[n:0..199] =
   (a${revision}[n] -> S[n]
   |b${revision}[n] -> S[n]
-  |when n < 41 c${revision}[n] -> S[n]
-  |when n < 79 next${revision}[n] -> S[n+1]).`;
+  |c${revision}[n] -> S[n]
+  |d${revision}[n] -> S[n]
+  |when n == 0 extra${revision}[n] -> S[n]
+  |when n < 199 next${revision}[n] -> S[n+1]).`;
     for (let revision = 0; revision < 35; revision++) {
       const previousDagre = (await session.layoutRecords()).filter(record => record.name === 'dagre').length;
-      await compileModel(page, { source: sourceFor(revision), states: 80, transitions: 280, target: 'P' });
+      await compileModel(page, { source: sourceFor(revision), states: 200, transitions: 1000, target: 'P' });
       const dagre = (await session.layoutRecords()).filter(record => record.name === 'dagre');
       assert.equal(dagre.length, previousDagre + 1, `compile ${revision + 1} must produce exactly one full Dagre layout`);
-      assert.equal(dagre.at(-1).nodes, 80);
-      assert.equal(dagre.at(-1).edges, 280);
+      assert.equal(dagre.at(-1).nodes, 200);
+      assert.equal(dagre.at(-1).edges, 1000);
     }
     const layouts = (await session.layoutRecords()).filter(record => record.name === 'dagre');
     const layout = summarize(layouts.slice(5).map(record => record.durationMs));
@@ -1469,10 +1545,10 @@ S[n:0..79] =
       ...provenance,
       artifactSha256: pagesArtifactSha256(),
       fixture: {
-        description: '80 reachable states; 201 labelled self-loops plus 79 chain transitions (280 transitions)',
+        description: '200 reachable states; 801 labelled self-loops plus 199 chain transitions (1000 transitions)',
         reportedSourceRevision: 34,
-        states: 80,
-        transitions: 280,
+        states: 200,
+        transitions: 1000,
         sha256: fixtureSha256,
       },
       fixtureCacheState: 'generated inline per revision; no fixture cache is reused',

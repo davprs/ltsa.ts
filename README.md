@@ -24,7 +24,7 @@ if (result.ok && result.lts) {
 }
 ```
 
-`compile` accepts an optional target name. Without one it selects the first composition in source order, or the first process if there is no composition. An LTS has a visible action alphabet, an initial state, states, and labelled edges. Internal actions appear as `tau` on edges. `STOP` is a state with no outgoing transitions; `END` marks successful termination. Source diagnostics use zero-based UTF-16 offsets. Like Java LTSA, the compiler can report a warning and route to `ERROR` when a local state reference is undefined.
+`compile` accepts an optional target name. Without one it selects the first composition in source order, or the first process if there is no composition. A host can opt into the last composition with `{ automaticTarget: 'last' }`; an explicit target still takes precedence. The production workbench uses that opt-in last-composition preference for **Automatic**, while its controlled Target selector lists only explicitly restored or discovered targets. An LTS has a visible action alphabet, an initial state, states, and labelled edges. Internal actions appear as `tau` on edges. `STOP` is a state with no outgoing transitions; `END` marks successful termination. Source diagnostics use zero-based UTF-16 offsets. Like Java LTSA, the compiler can report a warning and route to `ERROR` when a local state reference is undefined.
 
 Transformations return new graphs. Keep `result.lts` if you need to restore the original view after minimizing. Classic LTSA has no separate graph-maximization command. Check the original LTS when internal cycles or unminimized traces matter.
 
@@ -71,7 +71,7 @@ npm run build:standalone
 - `dist-pages/` is the relative-asset site deployed beneath `/ltsa.ts/`, with hash-based homepage, guide, example, and workbench deep links.
 - `dist-standalone/index.html` is the portable offline application. Open it directly with `file://`; its local inline classic Blob bundles start independent language and analysis Workers without a server, service worker, Java, or network access.
 
-The workbench includes explicit compile/check/graph/animation journeys, original/minimized/determinized views, graph traversal and component animation, provenance-checked exports, cross-file AUT snapshots, menus and animation mappings, and source-only persistence. Editing alone never starts composition, transformation, verification, or animation. Large graphs retain bounded textual, checking, traversal, animation, and export operations instead of forcing an unmanageable drawing.
+The workbench includes explicit compile/check journeys, original/minimized/determinized views, and **Graph & trace** visualization choices for composed graphs and component animation. Graphs support full-screen viewing and collapsed transition-table accordions. Automatic drawing accepts up to 200 states/1,000 transitions; larger graphs retain bounded textual, checking, traversal, animation, and export operations instead of forcing an unmanageable drawing. The workbench also provides provenance-checked exports, cross-file AUT snapshots, menus and animation mappings, and source-only persistence with explicit Save now confirmation. Editing alone never starts composition, transformation, verification, or animation.
 
 Install the pinned headless browser and run production acceptance, including Pages deep links, offline `file://` operation, real Worker lifecycle, accessibility scans, round trips, and numerical performance gates:
 

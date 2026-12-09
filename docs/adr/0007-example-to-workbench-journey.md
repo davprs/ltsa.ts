@@ -39,13 +39,15 @@ The first six form the core introduction; later topics are advanced. Every examp
 
 Bundled examples are immutable. Editing creates a learner-owned draft with example ID/revision provenance and a visible Modified from label. Learners can Save as a named model, Save as copy, Open pristine, or Reset with confirmation. When a draft exists, example entry offers Resume modified draft and Start fresh rather than silently choosing.
 
-Example drafts, unnamed models, and named models automatically persist after a short debounce. Status is Saving, Saved locally, or Local save unavailable; Ctrl+S flushes pending storage. Naming organizes durable work but is not a prerequisite for recovery.
+Example drafts, unnamed models, and named models automatically persist after a short debounce. Status is Saving, Saved locally, or Local save unavailable; **Save now** and Ctrl+S synchronize the current editor and flush pending storage. A successful explicit save announces **Saved locally in this browser**, including when autosave had already persisted the same bytes, so the control never appears inert; storage failures and conflicts retain their existing error behavior. Naming organizes durable work but is not a prerequisite for recovery.
 
 Reloading restores the active document's source, target, example/library provenance, and name, but not generated analysis. It presents Compile to analyze rather than unexpectedly composing. A bundled-example deep link still follows its explicit Resume/Start fresh choice. Example updates never overwrite learner work.
 
 Deletion/reset requires confirmation. Storage failure preserves source and promotes export. Revision checks prevent silent multi-tab last-write-wins replacement; conflicts require reloading the other version or saving the current version as a copy.
 
 ### 3. Explicit compilation and outdated results
+
+Target is a controlled option list rather than free text. Guided/restored explicit targets remain available; otherwise **Automatic** initially selects the last composition, falling back to the first process when no composition exists. Automatic compilation discovers the valid target options without converting the persisted **Automatic** choice into a hard-coded target, and subsequent Worker operations use the resolved model target. Changing source clears stale discovered options until the next compile.
 
 Opening a bundled example automatically compiles it to provide a working graph. Subsequent source/target changes require explicit Compile or Ctrl+Enter. Language diagnostics continue independently.
 
@@ -63,7 +65,7 @@ Fit to view, zoom, and pan do not hijack ordinary page scrolling. Traversal, rep
 
 ### 5. Inspection, transformations, and execution modes
 
-Original, Minimized, and Determinized views share a Graph/Text presentation toggle. Text exposes alphabet, states, transitions, state kinds, and bounded pagination.
+Original, Minimized, and Determinized views share the graph and textual equivalents. Text exposes states, transitions, state kinds, and bounded pagination. The **Directed labelled transitions…** explanation is an openable, initially collapsed native accordion in both canvas and text-only modes. Graph visualization can enter and leave native full screen without rerunning Dagre.
 
 Selecting a node inspects its identity, kind, and incoming/outgoing transitions without moving traversal. Selecting an edge inspects its identity, action, endpoints, and alternatives. Selected node, current traversal state, and last transition have distinct overlays.
 
@@ -72,7 +74,7 @@ Each graph has an independent traversal session; switching graphs never transfer
 The workbench distinguishes:
 
 - **Explore graph:** eligible actions, explicit same-label alternatives and `tau`, Step/Back/Forward/Reset, direct history-position selection, and a visible branch-truncation notice.
-- **Animate components:** component states, eligible synchronized actions, participants, and resulting changes for independent and multiway shared actions, including when composition is inconclusive.
+- **Graph & trace → Component animation:** component states, eligible synchronized actions, participants, and resulting changes for independent and multiway shared actions, including when composition is inconclusive.
 
 Play/Pause traverses existing history or a loaded witness only; it never selects unexplored alternatives. Automatic Run remains deferred. Playback speed is adjustable and does not re-layout the graph.
 
@@ -108,7 +110,7 @@ Narrow layouts retain an accessible compact navigation menu. Route/example/error
 
 The workbench distinguishes no document, uncompiled source, invalid/unsupported source, composition-inconclusive, check-inconclusive/cancelled, renderer-bounded, Worker failure, storage failure, and satisfied-without-witness states.
 
-Composition-inconclusive retains Animate components but disables original graphs/checks/exports. Check limits never report safe and preserve independently conclusive violations. Renderer limits retain Text, traversal, checks, and exports under **Graph too large to draw clearly**. Worker recovery preserves source where possible and invalidates affected handles. Large traces are windowed visually without truncating session history.
+Composition-inconclusive retains **Graph & trace → Component animation** but disables original graphs/checks/exports. Check limits never report safe and preserve independently conclusive violations. Renderer limits retain Text, traversal, checks, and exports under **Text-only graph**. Worker recovery preserves source where possible and invalidates affected handles. Large traces are windowed visually without truncating session history.
 
 ### 10. Concrete examples and journey evidence
 
@@ -134,7 +136,7 @@ Graph review uses legibility and mental-map criteria rather than pixel-identical
 - Existing examples are reusable, but their metadata and claimed outcomes need validation; Unanswered poller requires the accepted introductory-source revision.
 - New rendezvous, nondeterminism/tau, determinization, and large-component fixtures are required rather than inferred from existing examples.
 - Production needs stable example/guide deep links, automatic source recovery, multi-tab revision handling, and explicit outdated-result provenance.
-- Original/Minimized/Determinized and Explore graph/Animate components are separate session and presentation contexts.
+- Original/Minimized/Determinized and **Composed graph → Explore graph** / **Component animation** are separate session and presentation contexts.
 - Dagre layout and Cytoscape styling need dedicated visual-quality and replay-stability fixtures, not only semantic graph tests.
 - Verification UI must support per-obligation outcomes, SCC/lasso/terminal overlays, fluent valuations, and atomic witness validation.
 - Source import/export, named recovery, semantic graph export, and witness export are distinct operations with different provenance guarantees.

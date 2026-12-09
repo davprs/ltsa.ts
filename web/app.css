@@ -257,14 +257,15 @@ main { flex: 1; outline: none; }
 .outline-panel > strong { display: block; margin-bottom: 5px; font-size: 10px; }
 .outline-panel button { width: 100%; min-height: 31px; padding: 4px 7px; display: flex; justify-content: space-between; gap: 8px; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--ink); text-align: left; }
 .outline-panel small { color: var(--muted); }
-.inspector-tabs { display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: 1px solid var(--line); }
+.inspector-tabs { display: grid; grid-template-columns: repeat(3, 1fr); border-bottom: 1px solid var(--line); }
 .inspector-tabs button { min-height: 39px; padding: 6px; border: 0; border-right: 1px solid var(--line); border-bottom: 2px solid transparent; background: var(--surface); color: var(--muted); font-size: 11px; }
 .inspector-tabs button:last-child { border-right: 0; }
 .inspector-tabs button[aria-selected="true"] { border-bottom-color: var(--teal); color: var(--teal); font-weight: 700; }
 .analysis-notice { min-height: 34px; margin: 0; padding: 8px 12px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 10px; }
-.graph-view-tabs { padding: 8px 10px; display: flex; gap: 5px; }
-.graph-view-tabs button { min-height: 30px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 3px; background: var(--surface); color: var(--muted); font-size: 10px; }
-.graph-view-tabs button[aria-pressed="true"] { border-color: var(--teal); background: var(--teal-soft); color: var(--teal); font-weight: 700; }
+.graph-view-tabs, .visualization-tabs { padding: 8px 10px; display: flex; flex-wrap: wrap; gap: 5px; }
+.visualization-tabs { border-bottom: 1px solid var(--line); background: var(--paper-low); }
+.graph-view-tabs button, .visualization-tabs button { min-height: 30px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 3px; background: var(--surface); color: var(--muted); font-size: 10px; }
+.graph-view-tabs button[aria-pressed="true"], .visualization-tabs button[aria-pressed="true"] { border-color: var(--teal); background: var(--teal-soft); color: var(--teal); font-weight: 700; }
 .inspector-empty { min-height: 240px; padding: 45px 24px; color: var(--muted); text-align: center; }
 .inspector-empty strong { color: var(--ink); font-family: var(--display); font-size: 17px; }
 .inspector-empty p { margin: 8px auto 16px; max-width: 400px; font-size: 12px; }

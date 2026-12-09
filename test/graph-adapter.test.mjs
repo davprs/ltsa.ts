@@ -192,14 +192,14 @@ test('translated rows and elements do not alias graph state or transition object
   assert.equal(getTransitionPage(graph).rows[0].id, graph.transitions[0].id);
 });
 
-test('automatic Dagre is bounded at exactly 80 states and 280 transitions', () => {
+test('automatic Dagre is bounded at exactly 200 states and 1000 transitions', () => {
   const atBounds = fixtureGraph(MAX_AUTOMATIC_STATES, MAX_AUTOMATIC_TRANSITIONS);
-  assert.equal(MAX_AUTOMATIC_STATES, 80);
-  assert.equal(MAX_AUTOMATIC_TRANSITIONS, 280);
+  assert.equal(MAX_AUTOMATIC_STATES, 200);
+  assert.equal(MAX_AUTOMATIC_TRANSITIONS, 1000);
   assert.equal(getGraphRenderMode(atBounds), 'dagre');
   assert.equal(canUseAutomaticLayout(atBounds), true);
-  assert.equal(nodesOf(translateGraph(atBounds)).length, 80);
-  assert.equal(edgesOf(translateGraph(atBounds)).length, 280);
+  assert.equal(nodesOf(translateGraph(atBounds)).length, 200);
+  assert.equal(edgesOf(translateGraph(atBounds)).length, 1000);
 
   const tooManyStates = fixtureGraph(MAX_AUTOMATIC_STATES + 1, 0);
   const tooManyTransitions = fixtureGraph(MAX_AUTOMATIC_STATES, MAX_AUTOMATIC_TRANSITIONS + 1);
@@ -344,6 +344,9 @@ test('browser: overlays preserve layout, text actions work, fallback pages, and 
   );
   await page.click('.state-actions button[data-state-id="2"]');
   assert.equal(await page.$eval('#selection', element => element.textContent), 'Selected state: 2');
+  assert.equal(await page.$eval('.transition-details', details => details.open), false);
+  await page.click('.transition-details > summary');
+  await page.waitForSelector('.transition-details[open] tbody');
   await page.focus('tbody tr[data-transition-id="0"] button[data-state-id="0"]');
   await page.keyboard.press('Enter');
   assert.equal(await page.$eval('#selection', element => element.textContent), 'Selected state: 0');
@@ -357,6 +360,8 @@ test('browser: overlays preserve layout, text actions work, fallback pages, and 
   await page.click('#large');
   await page.waitForSelector('.graph-renderer[data-render-mode="text"]');
   assert.equal(await page.$$eval('.graph-canvas canvas', canvases => canvases.length), 0);
+  await page.click('.transition-details > summary');
+  await page.waitForSelector('.transition-details[open] tbody');
   assert.equal(await page.$$eval('tbody tr[data-transition-id]', rows => rows.length), 400);
   assert.match(await page.$eval('.page-status', element => element.textContent), /1–400 of 801/);
   assert.equal(

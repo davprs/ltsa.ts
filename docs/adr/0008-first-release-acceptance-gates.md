@@ -96,7 +96,7 @@ Initial release bounds are:
 | Recursive instantiation | Active depth/size 256, then a structured diagnostic. |
 | Range expansion | At most 1,000,000 generated values, defined by `end - start + 1`; the current inclusive-span ambiguity is corrected. |
 | Java oracle | At most 100,000 states/500,000 transitions, 1 GiB heap, and 120 seconds per case with consistent inclusive boundaries. |
-| Automatic Dagre drawing | Up to 80 states/280 transitions. Larger current graphs retain bounded Text, traversal, checks, applicable animation, and exports. |
+| Automatic Dagre drawing | Up to 200 states/1,000 transitions. Larger current graphs retain bounded Text, traversal, checks, applicable animation, and exports. |
 | Text/actions | 400 transition rows and 80 eligible-action entries per page; pagination never hides semantic alternatives. |
 | Trace | 160 visible steps windowed around the cursor without discarding semantic history. |
 | Traversal/witness history | 500,000 transitions per session; reaching the bound is explicit and never silently drops earlier history. |
@@ -109,7 +109,7 @@ The standalone and browser profiles intentionally differ. Neither environment ma
 
 ### 9. Numerical production performance gates
 
-The ordinary language fixture is at most 16 KiB/1,000 lines; the large fixture is 256 KiB/10,000 lines. The medium semantic fixture is `DiningPhilosophers.lts`, with 7,774 captured classic states and 34,240 transitions. The heavy Safety fixture is a designated valid 100,000-state/500,000-transition graph. The visual fixture has 80 states/280 transitions; textual fallback uses the existing 1100-range model.
+The ordinary language fixture is at most 16 KiB/1,000 lines; the large fixture is 256 KiB/10,000 lines. The medium semantic fixture is `DiningPhilosophers.lts`, with 7,774 captured classic states and 34,240 transitions. The heavy Safety fixture is a designated valid 100,000-state/500,000-transition graph. The visual fixture has 200 states/1,000 transitions; textual fallback uses the existing 1100-range model.
 
 | Measurement | Required gate |
 |---|---|
@@ -127,7 +127,7 @@ The ordinary language fixture is at most 16 KiB/1,000 lines; the large fixture i
 | 4× CPU-throttled startup | p95 ≤4 seconds, reported as emulation rather than physical-device evidence |
 | Initial Pages assets | ≤1 MiB gzip for JS/CSS/fonts required by the selected view |
 | Standalone HTML | ≤5 MiB uncompressed, including fonts and Worker source |
-| Full Dagre layout | p95 ≤500 ms for the 80-state/280-transition fixture |
+| Full Dagre layout | p95 ≤500 ms for the 200-state/1,000-transition fixture |
 | Traversal/replay overlay | p95 ≤50 ms and zero automatic re-layouts |
 | 1100-range textual fallback | Visible within 1 second with no semantic truncation |
 | Lifecycle soak | After warm-up, 100 edit/analyze/cancel/restart cycles, and forced GC: retained-heap growth ≤16 MiB or 10% of post-warm-up baseline, whichever is larger; no surplus live Workers |

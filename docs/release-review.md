@@ -31,7 +31,8 @@ Record observations for all of the following:
 - ordinary, `END`, and `ERROR` state kinds without relying on color alone;
 - selection, traversal, witness, and component-participant overlays, including their textual equivalents;
 - replay and overlay changes retaining semantic coordinates without an automatic Dagre relayout;
-- the 80-state/280-transition drawing and larger-graph textual fallback, with no semantic truncation;
+- the 200-state/1,000-transition drawing and larger-graph textual fallback, with no semantic truncation;
+- full-screen entry/exit and fitting without a Dagre relayout, plus the initially collapsed transition accordion opened to inspect every paginated row;
 - keyboard focus, zoom/reflow, dark-theme contrast, and readable fallback/table content.
 
 For each item record `pass` or `fail`, the live fixture/view used, and a concrete observation. Attach reviewer-captured evidence for any failure or ambiguous result. An overall pass requires every applicable item to pass; `not reviewed` is not a pass.

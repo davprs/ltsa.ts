@@ -325,10 +325,6 @@ export function registerRuntimeGates({ browser: getBrowser, baseUrl: getBaseUrl,
     await withPage(t, getBrowser(), 'cross-file-aut', { url: `${getBaseUrl()}#/workbench`, allowedBasePath: '/ltsa.ts/' }, async (page, session) => {
       const source = 'import I = "simple.aut"\n||SYS = I.';
       await setSource(page, source);
-      await page.$eval('[data-testid="target-input"]', input => {
-        input.value = 'SYS';
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-      });
       const autPath = await writeArtifact('cross-file-aut/simple.aut', 'des(0,4,3)\n(0,"a",1)\n(1,"b",0)\n(1,"tau",2)\n(2,"c",2)\n');
       await clickControl(page, /^Imports \(0\)$/);
       await page.waitForSelector('[role="dialog"] .import-list');

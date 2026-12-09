@@ -118,7 +118,7 @@ An engine session over one LTS that exposes current and initial states, enabled 
 
 ## Synchronized component animation
 
-Classic-style interactive execution over the component LTSs of a composition, without requiring exhaustive construction of the composed LTS. Shared actions update all required participants; independent actions update only their participants. The workbench calls this interaction **Animate components**; it is distinct from stepping through an already-composed graph.
+Classic-style interactive execution over the component LTSs of a composition, without requiring exhaustive construction of the composed LTS. Shared actions update all required participants; independent actions update only their participants. The workbench exposes this interaction as **Graph & trace → Component animation**; it is distinct from **Composed graph → Explore graph**, which steps through an already-composed graph.
 
 ## Automatic Run
 

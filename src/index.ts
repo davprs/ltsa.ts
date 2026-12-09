@@ -166,6 +166,8 @@ export function parseAUT(source: string, name = 'IMPORT', options: AutParseOptio
 }
 
 export interface CompileOptions {
+  /** Automatic composition selection when no target is supplied. Defaults to the first composition for API compatibility. */
+  readonly automaticTarget?: 'first' | 'last';
   /** Retain component LTSs without attempting exhaustive composition. */
   readonly componentOnly?: boolean;
   /** Maximum states in each required component or intermediate component composition. */
@@ -209,6 +211,8 @@ export function compile(source: string, target?: string, options: CompileOptions
   let selected: string | undefined;
   const invalid = typeof source !== 'string' ? 'Compilation source must be a string'
     : target !== undefined && typeof target !== 'string' ? 'Compilation target must be a string'
+      : options.automaticTarget !== undefined && options.automaticTarget !== 'first' && options.automaticTarget !== 'last'
+        ? "Compilation automaticTarget must be 'first' or 'last'"
       : typeof options.componentOnly !== 'boolean' && options.componentOnly !== undefined ? 'Compilation componentOnly must be a boolean'
         : !validLimit(options.maxComponentStates) ? 'Compilation maxComponentStates must be a nonnegative safe integer'
           : !validLimit(options.maxCompositionStates) ? 'Compilation maxCompositionStates must be a nonnegative safe integer'
@@ -228,7 +232,9 @@ export function compile(source: string, target?: string, options: CompileOptions
       options.maxTransitions ?? DEFAULT_MAX_TRANSITIONS,
     );
     const targets = [...program.definitions.keys()];
-    selected = target ?? [...program.definitions.values()].find(definition => definition.kind === 'composite')?.name.text ?? targets[0];
+    const compositions = [...program.definitions.values()].filter(definition => definition.kind === 'composite');
+    const automatic = options.automaticTarget === 'last' ? compositions.at(-1) : compositions[0];
+    selected = target ?? automatic?.name.text ?? targets[0];
     if (selected === undefined || !program.definitions.has(selected)) {
       return {
         ok: false,

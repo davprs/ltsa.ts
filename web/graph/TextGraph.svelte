@@ -94,6 +94,9 @@
     </section>
   {/if}
 
+  <details class="transition-details">
+    <summary>Directed labelled transitions, page {page.page + 1} of {page.pageCount}. State names are buttons equivalent to selecting states on the graph.</summary>
+    <div class="transition-body">
   <div class="page-status" aria-live="polite">
     {#if page.total}
       Showing transitions {page.firstRow}–{page.lastRow} of {page.total}; at most {page.pageSize} rows per page.
@@ -134,10 +137,7 @@
 
   <div class="table-scroll" role="region" aria-label="Scrollable transition table">
     <table>
-      <caption>
-        Directed labelled transitions, page {page.page + 1} of {page.pageCount}.
-        State names are buttons equivalent to selecting states on the graph.
-      </caption>
+      <caption class="sr-only">Directed labelled transitions, page {page.page + 1} of {page.pageCount}.</caption>
       <thead>
         <tr><th scope="col">ID</th><th scope="col">From</th><th scope="col">Action</th><th scope="col">To</th><th scope="col">Overlays</th></tr>
       </thead>
@@ -172,12 +172,16 @@
       </tbody>
     </table>
   </div>
+    </div>
+  </details>
 </div>
 
 <style>
   .text-graph { min-width: 0; }
   .state-actions h3 { margin: 0 0 8px; font: 600 11px/1.4 var(--mono, monospace); text-transform: uppercase; }
   .state-actions ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 16px; padding: 0; list-style: none; }
+  .transition-details > summary { padding: 9px 0; color: var(--teal, #005c55); cursor: pointer; font-size: 11px; font-weight: 600; }
+  .transition-body { padding-top: 4px; }
   .page-status { margin-bottom: 8px; color: var(--muted, #485351); font-size: 11px; }
   .pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 11px; }
   .pagination button {

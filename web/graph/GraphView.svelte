@@ -21,9 +21,13 @@
   export let onStateSelect: StateSelectHandler | undefined = undefined;
 
   let canvas: HTMLDivElement;
+  let root: HTMLElement;
   let renderer: GraphRenderer | undefined;
   let mounted = false;
   let layoutRevision = 0;
+  let fullscreen = false;
+  let fullscreenError = '';
+  let fullscreenFrame: number | undefined;
 
   $: automatic = canUseAutomaticLayout(graph);
   $: normalized = normalizeOverlays(overlays);
@@ -35,6 +39,7 @@
     synchronize(graph, overlays, onStateSelect, automatic);
     return () => {
       mounted = false;
+      if (fullscreenFrame !== undefined) cancelAnimationFrame(fullscreenFrame);
       renderer?.dispose();
       renderer = undefined;
     };
@@ -67,6 +72,28 @@
     layoutRevision = renderer.layoutRevision;
   }
 
+  async function toggleFullscreen(): Promise<void> {
+    fullscreenError = '';
+    try {
+      const wasFullscreen = document.fullscreenElement === root;
+      if (document.fullscreenElement) await document.exitFullscreen();
+      if (!wasFullscreen) await root.requestFullscreen();
+    } catch (error) {
+      fullscreenError = `Full screen is unavailable: ${error instanceof Error ? error.message : String(error)}`;
+    }
+  }
+
+  function fullscreenChanged(): void {
+    fullscreen = document.fullscreenElement === root;
+    if (fullscreenFrame !== undefined) cancelAnimationFrame(fullscreenFrame);
+    // Fullscreen changes the viewport, not graph content: fit after resizing
+    // without invoking Dagre or replacing the Cytoscape instance.
+    fullscreenFrame = requestAnimationFrame(() => {
+      fullscreenFrame = undefined;
+      if (mounted) renderer?.fit();
+    });
+  }
+
   function handleCanvasKeydown(event: KeyboardEvent): void {
     if (!renderer) return;
     const distance = event.shiftKey ? 100 : 40;
@@ -83,8 +110,10 @@
 </script>
 
 <section
+  bind:this={root}
   class="graph-renderer"
   aria-label={`${graph.name || 'LTS'} labelled transition system`}
+  on:fullscreenchange={fullscreenChanged}
   data-graph-id={graph.id}
   data-render-mode={automatic ? 'dagre' : 'text'}
   data-layout-revision={layoutRevision}
@@ -95,15 +124,17 @@
       <h2>{graph.name || 'Untitled LTS'}</h2>
       <p class="graph-meta">{graph.states.length} states · {graph.transitions.length} transitions</p>
     </div>
-    {#if automatic}
-      <div class="viewport-controls" aria-label="Graph viewport controls">
+    <div class="viewport-controls" aria-label="Graph viewport controls">
+      {#if automatic}
         <button type="button" on:click={() => renderer?.zoomIn()} aria-label="+ Zoom in">+ Zoom in</button>
         <button type="button" on:click={() => renderer?.zoomOut()} aria-label="− Zoom out">− Zoom out</button>
         <button type="button" on:click={() => renderer?.fit()}>Fit</button>
         <button type="button" on:click={() => renderer?.resetViewport()}>Reset view</button>
-      </div>
-    {/if}
+      {/if}
+      <button type="button" aria-pressed={fullscreen} on:click={toggleFullscreen}>{fullscreen ? 'Exit full screen' : 'Full screen'}</button>
+    </div>
   </header>
+  {#if fullscreenError}<p class="fullscreen-error" role="status">{fullscreenError}</p>{/if}
 
   <div class="graph-status">
     <span class="initial-state">Initial <StateButton state={initialState} initial overlays={normalized} onSelect={onStateSelect} /></span>
@@ -163,10 +194,13 @@
     background: var(--surface, #fff);
     color: var(--ink, #1e1b17);
   }
+  .graph-renderer:fullscreen { width: 100vw; height: 100vh; overflow: auto; border: 0; border-radius: 0; }
+  .graph-renderer:fullscreen .graph-canvas { height: calc(100vh - 270px); min-height: 320px; }
   .graph-header { display: flex; align-items: start; justify-content: space-between; gap: 16px; padding: 14px 16px; border-bottom: 1px solid var(--line, #bdc9c6); }
   .graph-eyebrow { margin: 0 0 3px; color: var(--teal, #005c55); font: 700 9px/1.4 var(--mono, monospace); letter-spacing: .08em; text-transform: uppercase; }
   .graph-header h2 { margin: 0; overflow-wrap: anywhere; font-size: 18px; }
   .graph-meta { margin: 3px 0 0; color: var(--muted, #485351); font: 10px/1.5 var(--mono, monospace); }
+  .fullscreen-error { margin: 0; padding: 8px 16px; border-bottom: 1px solid var(--line, #bdc9c6); color: var(--red, #a91414); font-size: 11px; }
   .viewport-controls { display: flex; flex-wrap: wrap; justify-content: end; gap: 5px; }
   .viewport-controls button { min-height: 32px; padding: 4px 8px; border: 1px solid var(--line, #bdc9c6); border-radius: 4px; background: var(--surface, #fff); color: var(--ink, #1e1b17); font-size: 10px; }
   .viewport-controls button:hover { border-color: var(--teal, #005c55); }

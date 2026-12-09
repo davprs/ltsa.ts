@@ -24,7 +24,8 @@
   export let lesson: string | undefined;
 
   type GraphKind = 'original' | 'minimized' | 'determinized';
-  const INSPECTORS = ['graph', 'checks', 'animation', 'exports'] as const;
+  type GraphVisualization = 'composed' | 'components';
+  const INSPECTORS = ['graph', 'checks', 'exports'] as const;
   type Inspector = typeof INSPECTORS[number];
   type CheckResult = SafetyResult | ProgressResult | AssertionResult | InternalActionCycleResult | ActionAvoidanceResult;
   type Modal = 'models' | 'symbols' | 'actions' | 'imports' | null;
@@ -40,6 +41,7 @@
   let initialized = false;
   let source = '';
   let selectedTarget = target ?? '';
+  let availableTargets: string[] = [];
   let modelName = '';
   let documentUri = 'file:///workspace/untitled.fsp';
   let documentId = '';
@@ -51,6 +53,7 @@
   let retiredModels: { modelId: string; requestIdentity: AnalysisJobIdentity }[] = [];
   let graphs: Partial<Record<GraphKind, Lts>> = {};
   let graphKind: GraphKind = 'original';
+  let visualization: GraphVisualization = 'composed';
   let sessionIds: Partial<Record<GraphKind, string>> = {};
   let snapshots: Partial<Record<GraphKind, TraversalSnapshot>> = {};
   let animationSession: string | null = null;
@@ -82,6 +85,8 @@
 
   $: currentGraph = graphs[graphKind] ?? null;
   $: currentSnapshot = snapshots[graphKind] ?? null;
+  $: targetOptions = selectedTarget && !availableTargets.includes(selectedTarget)
+    ? [...availableTargets, selectedTarget] : availableTargets;
   $: analysisBusy = analysisStatus.state === 'busy' || analysisStatus.state === 'cancelling';
   $: graphOverlays = {
     currentStates: currentSnapshot ? [currentSnapshot.currentState] : [],
@@ -118,7 +123,7 @@
       if (event.key === 'Escape' && modal) { event.preventDefault(); closeModal(); return; }
       if ((modal || pendingExample) && event.key === 'Tab') trapFocus(event);
       if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); void compileModel(); }
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') { event.preventDefault(); report(persistence.flush()); }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') { event.preventDefault(); saveNow(); }
     };
     const beforeUnload = () => persistence.flush();
     const storageChanged = (event: StorageEvent) => { if (event.storageArea === window.localStorage) report(persistence.refresh(), false); };
@@ -148,6 +153,11 @@
     if (!success) return true;
     return true;
   }
+  function saveNow(): void {
+    editor?.sync();
+    const result = persistence.flush();
+    if (report(result)) notify('Saved locally in this browser.');
+  }
   function applyPersistence(result: PersistenceResult, useRouteTarget = false): void {
     if (!report(result, false) || !result.snapshot.active) return;
     applyDocument(result.snapshot.active, useRouteTarget);
@@ -158,6 +168,7 @@
     documentUri = `file:///workspace/${encodeURIComponent(document.id)}.fsp`;
     source = document.source;
     selectedTarget = useRouteTarget && target ? target : document.target;
+    availableTargets = [];
     modelName = document.name;
     activeExample = document.example ? getExample(document.example.id) : undefined;
   }
@@ -183,6 +194,7 @@
   function sourceChanged(value: string): void {
     if (value === source || pendingExample) return;
     source = value;
+    availableTargets = [];
     report(persistence.updateActive({ source: value }), false);
     invalidateAnalysis('Source changed. Previous analysis and live sessions were invalidated.');
   }
@@ -218,6 +230,7 @@
     playback = undefined;
     compiled = null;
     graphs = {};
+    visualization = 'composed';
     sessionIds = {};
     snapshots = {};
     animationSession = null;
@@ -227,15 +240,19 @@
     selectedState = null;
     analysisNotice = message;
   }
-  function identity() {
-    return { document: { uri: documentUri, version: revision }, target: selectedTarget };
+  function identity(resolvedTarget = compiled?.model.target ?? selectedTarget) {
+    return { document: { uri: documentUri, version: revision }, target: resolvedTarget };
   }
-  async function analyze<Operation extends AnalysisOperation>(operation: Operation, payload: AnalysisPayloadMap[Operation]): Promise<AnalysisResultMap[Operation] | null> {
+  async function analyze<Operation extends AnalysisOperation>(
+    operation: Operation,
+    payload: AnalysisPayloadMap[Operation],
+    requestedTarget?: string,
+  ): Promise<AnalysisResultMap[Operation] | null> {
     if (!analysis) return null;
     const ticket = epoch;
     const generation = analysis.generation;
     try {
-      const result = await analysis.request(operation, identity(), payload);
+      const result = await analysis.request(operation, identity(requestedTarget), payload);
       return ticket === epoch && generation === analysis.generation ? result : null;
     } catch (error) {
       if (ticket === epoch && generation === analysis.generation) {
@@ -249,7 +266,11 @@
     if (!initialized || analysisBusy || pendingExample) return;
     editor?.sync();
     const automaticTarget = selectedTarget === '';
-    const options = { componentOnly, ...(activeExample?.expectedResult.compileOptions ?? {}) };
+    const options = {
+      componentOnly,
+      ...(automaticTarget ? { automaticTarget: 'last' as const } : {}),
+      ...(activeExample?.expectedResult.compileOptions ?? {}),
+    };
     const retired = retiredModels;
     retiredModels = [];
     for (const model of retired) disposeModel(model.modelId, model.requestIdentity);
@@ -258,11 +279,12 @@
       source,
       imports: Object.entries(imports).map(([uri, importedSource]) => ({ uri, source: importedSource })),
       options,
-    });
+    }, selectedTarget);
     if (!result) return;
     if (compiled && compiled.model.modelId !== result.model.modelId) disposeModel(compiled.model.modelId);
     compiled = result;
-    selectedTarget = result.model.target;
+    availableTargets = [...result.model.targets];
+    if (!automaticTarget) selectedTarget = result.model.target;
     report(persistence.updateActive({ target: selectedTarget }), false);
     graphs = result.original ? { original: result.original } : {};
     graphKind = 'original';
@@ -271,8 +293,8 @@
       : result.composition.kind === 'inconclusive'
         ? 'Composition is inconclusive within the configured limit. Component animation remains available; no partial graph is shown.'
         : 'Components compiled without exhaustive composition.';
-    if (automaticTarget && result.model.targets.length > 1) {
-      analysisNotice += ' Automatic selection uses the first composition; choose another discovered target in the Target field if needed.';
+    if (automaticTarget) {
+      analysisNotice += ` Automatic selection picked ${result.model.target} with the last-composition preference; the first process is used when no composition exists.`;
     }
     if (result.original) await createTraversal('original', result.original);
   }
@@ -286,6 +308,7 @@
   async function selectGraph(kind: GraphKind): Promise<void> {
     if (!compiled) return;
     inspector = 'graph';
+    visualization = 'composed';
     witnessTransitions = [];
     if (!graphs[kind]) {
       const operation = kind === 'minimized' ? 'graph.minimize' : 'graph.determinize';
@@ -304,9 +327,15 @@
     if (result) snapshots = { ...snapshots, [graphKind]: result as TraversalSnapshot };
     if (operation === 'traversal.reset') witnessTransitions = [];
   }
+  function selectVisualization(value: GraphVisualization): void {
+    inspector = 'graph';
+    visualization = value;
+    if (value === 'components') witnessTransitions = [];
+  }
   async function startAnimation(): Promise<void> {
     if (!compiled) return;
-    inspector = 'animation';
+    inspector = 'graph';
+    visualization = 'components';
     const result = await analyze('animation.create', { modelId: compiled.model.modelId });
     if (!result) return;
     animationSession = result.sessionId;
@@ -496,13 +525,13 @@
   {:else}
     <section class="workbench-toolbar panel" aria-label="Source and analysis commands">
       <label>Example<select data-testid="example-select" value={activeExample?.id ?? ''} on:change={event => selectExample(event.currentTarget.value)}><option value="">Custom source</option>{#each EXAMPLES as example}<option value={example.id}>{example.step ? `${example.step}. ` : ''}{example.title}</option>{/each}</select></label>
-      <label>Target<input data-testid="target-input" value={selectedTarget} on:input={event => targetChanged(event.currentTarget.value)} placeholder="Automatic: first composition" spellcheck="false" list="available-targets" aria-describedby="target-help" /><datalist id="available-targets">{#each compiled?.model.targets ?? [] as availableTarget}<option value={availableTarget}></option>{/each}</datalist><small id="target-help" class="field-hint">{compiled ? `${compiled.model.targets.length} discovered targets` : selectedTarget ? 'Explicit target' : 'Automatic selects the first composition'}</small></label>
+      <label>Target<select data-testid="target-input" value={selectedTarget} on:change={event => targetChanged(event.currentTarget.value)} aria-describedby="target-help"><option value="">Automatic</option>{#each targetOptions as availableTarget}<option value={availableTarget}>{availableTarget}</option>{/each}</select><small id="target-help" class="field-hint">{compiled ? `${compiled.model.targets.length} discovered targets · ${selectedTarget ? `Using ${compiled.model.target}` : `Automatic resolved to ${compiled.model.target}`}` : selectedTarget ? `Explicit target ${selectedTarget}` : 'Automatic selects the last composition, or the first process when there is no composition'}</small></label>
       <label class="model-name">Model name<input value={modelName} maxlength="80" on:input={event => nameChanged(event.currentTarget.value)} /></label>
       <div class="toolbar-actions"><button class="button button-primary" data-testid="compile" disabled={analysisBusy} on:click={() => compileModel()}><Icon name="play" size={15} /> Compile</button><button class="button" disabled={analysisBusy} on:click={() => compileModel(true)} title="Retain component graphs without exhaustive composition">Components only</button>{#if analysisBusy}<button class="button button-amber" data-testid="cancel-analysis" on:click={cancelAnalysis}>Cancel analysis</button>{/if}</div>
       <div class="toolbar-actions"><button class="button button-small" on:click={() => sourceInput.click()}><Icon name="upload" size={13} /> Import</button><button class="button button-small" on:click={() => downloadText(`${safeFileStem(modelName)}.fsp`, source)}><Icon name="download" size={13} /> Export source</button><button class="button button-small" on:click={() => openModal('models')}>Models</button><button class="button button-small" on:click={() => openModal('imports')}>Imports ({Object.keys(imports).length})</button></div>
     </section>
 
-    <div class="save-line"><span data-testid="save-status">{saveState?.status ?? 'Local save unavailable'}{saveState?.pending ? '…' : ''}</span>{#if saveState?.statusDetail}<span class="save-error">{saveState.statusDetail.message}</span>{/if}{#if persistence?.snapshot().active}{@const active = persistence.snapshot().active!}{#if exampleProvenanceLabel(active)}<span>{exampleProvenanceLabel(active)}</span>{/if}{/if}<button class="text-button" on:click={() => report(persistence.flush())}>Save now</button></div>
+    <div class="save-line"><span data-testid="save-status">{saveState?.status ?? 'Local save unavailable'}{saveState?.pending ? '…' : ''}</span>{#if saveState?.statusDetail}<span class="save-error">{saveState.statusDetail.message}</span>{/if}{#if persistence?.snapshot().active}{@const active = persistence.snapshot().active!}{#if exampleProvenanceLabel(active)}<span>{exampleProvenanceLabel(active)}</span>{/if}{/if}<button class="text-button" on:click={saveNow}>Save now</button></div>
     {#if saveState?.status === 'Save conflict'}<div class="conflict-actions"><button class="button button-small" on:click={() => applyPersistence(persistence.saveAsCopy(`${modelName} copy`))}>Save this version as a copy</button><button class="button button-small" on:click={() => applyPersistence(persistence.reloadStored())}>Reload stored version</button></div>{/if}
 
     <div class="workbench-grid">
@@ -516,29 +545,32 @@
 
       <section class="panel inspector-panel" aria-labelledby="inspector-heading">
         <header class="panel-header inspector-header"><div><p class="eyebrow">Explicit analysis</p><h2 id="inspector-heading">Inspector</h2></div><button class="button button-small button-quiet" on:click={restartAnalysis}><Icon name="refresh" size={13} /> Restart analysis</button></header>
-        <div class="inspector-tabs" role="tablist" aria-label="Inspector views" tabindex="-1" on:keydown={inspectorKeydown}>{#each INSPECTORS as tab}<button id={`inspector-tab-${tab}`} role="tab" aria-controls="inspector-panel" aria-selected={inspector === tab} tabindex={inspector === tab ? 0 : -1} on:click={() => inspector = tab}>{tab === 'graph' ? 'Graph & trace' : tab === 'checks' ? 'Checks' : tab === 'animation' ? 'Animate' : 'Exports'}</button>{/each}</div>
+        <div class="inspector-tabs" role="tablist" aria-label="Inspector views" tabindex="-1" on:keydown={inspectorKeydown}>{#each INSPECTORS as tab}<button id={`inspector-tab-${tab}`} role="tab" aria-controls="inspector-panel" aria-selected={inspector === tab} tabindex={inspector === tab ? 0 : -1} on:click={() => inspector = tab}>{tab === 'graph' ? 'Graph & trace' : tab === 'checks' ? 'Checks' : 'Exports'}</button>{/each}</div>
         <p class="analysis-notice" aria-live="polite">{analysisNotice}</p>
 
         <div id="inspector-panel" role="tabpanel" aria-labelledby={`inspector-tab-${inspector}`} tabindex="0">
         {#if inspector === 'graph'}
-          <div class="graph-view-tabs" aria-label="Graph transformation"><button disabled={!compiled?.original} aria-pressed={graphKind === 'original'} on:click={() => selectGraph('original')}>Original</button><button disabled={!compiled?.original || analysisBusy} aria-pressed={graphKind === 'minimized'} on:click={() => selectGraph('minimized')}>Minimized</button><button disabled={!compiled?.original || analysisBusy} aria-pressed={graphKind === 'determinized'} on:click={() => selectGraph('determinized')}>Determinized</button></div>
-          {#if currentGraph}<GraphView graph={currentGraph} overlays={graphOverlays} onStateSelect={id => selectedState = id} />{#if selectedState !== null}<p class="selected-state">Selected state <strong>{selectedState}</strong> · {currentGraph.states.find(state => state.id === selectedState)?.kind}</p>{/if}<TraceControls snapshot={currentSnapshot} transitions={currentGraph.transitions} disabled={analysisBusy} onStep={id => traversalOperation('traversal.step', id)} onBack={() => traversalOperation('traversal.back')} onForward={() => traversalOperation('traversal.forward')} onReset={() => traversalOperation('traversal.reset')} />{:else}<div class="inspector-empty"><strong>{compiled ? 'No complete composed graph' : 'No compiled model'}</strong><p>{compiled ? 'Use component animation, inspect component metadata, or adjust the explicit composition limit.' : 'Write or import FSP source, select a target, then choose Compile.'}</p></div>{/if}
+          <div class="visualization-tabs" role="group" aria-label="Graph visualization"><button aria-pressed={visualization === 'composed'} on:click={() => selectVisualization('composed')}>Composed graph</button><button aria-pressed={visualization === 'components'} disabled={analysisBusy} on:click={() => selectVisualization('components')}>Component animation</button></div>
+          {#if visualization === 'composed'}
+            <div class="graph-view-tabs" aria-label="Graph transformation"><button disabled={!compiled?.original} aria-pressed={graphKind === 'original'} on:click={() => selectGraph('original')}>Original</button><button disabled={!compiled?.original || analysisBusy} aria-pressed={graphKind === 'minimized'} on:click={() => selectGraph('minimized')}>Minimized</button><button disabled={!compiled?.original || analysisBusy} aria-pressed={graphKind === 'determinized'} on:click={() => selectGraph('determinized')}>Determinized</button></div>
+            {#if currentGraph}<GraphView graph={currentGraph} overlays={graphOverlays} onStateSelect={id => selectedState = id} />{#if selectedState !== null}<p class="selected-state">Selected state <strong>{selectedState}</strong> · {currentGraph.states.find(state => state.id === selectedState)?.kind}</p>{/if}<TraceControls snapshot={currentSnapshot} transitions={currentGraph.transitions} disabled={analysisBusy} onStep={id => traversalOperation('traversal.step', id)} onBack={() => traversalOperation('traversal.back')} onForward={() => traversalOperation('traversal.forward')} onReset={() => traversalOperation('traversal.reset')} />{:else}<div class="inspector-empty"><strong>{compiled ? 'No complete composed graph' : 'No compiled model'}</strong><p>{compiled ? 'Use component animation, inspect component metadata, or adjust the explicit composition limit.' : 'Write or import FSP source, select a target, then choose Compile.'}</p></div>{/if}
+          {:else}
+            {#if compiled?.model.menus.length}
+              <section class="menu-metadata" aria-label="Menu and animation declarations">
+                <h3>Declared controls & scenes</h3>
+                <ul>{#each compiled.model.menus as menu}
+                  <li data-enabled={menu.enabled}><strong>{menu.name}</strong><span>{menu.kind === 'menu' ? `Menu · ${menu.alphabet.length ? menu.alphabet.join(', ') : 'empty alphabet'}` : `${menu.scene} · ${menu.enabled ? 'enabled for this target' : `target ${menu.target} only`} · ${menu.actions.length} action mappings · ${menu.controls.length} control mappings${menu.parts.length ? ` · includes ${menu.parts.map(part => part.name).join(', ')}` : ''}`}</span></li>
+                {/each}</ul>
+                <p>Source declarations and relation mappings are preserved exactly; SceneBeans rendering is not simulated.</p>
+              </section>
+            {/if}
+            {#if !compiled}<div class="inspector-empty"><strong>Compile components first</strong><p>Manual synchronized animation does not require a completed composition.</p></div>{:else}{#if !animationSnapshot}<div class="inspector-empty"><p>{compiled.model.components.length} component graph{compiled.model.components.length === 1 ? '' : 's'} retained for {compiled.model.target}.</p><button class="button button-primary" data-testid="start-animation" disabled={analysisBusy} on:click={startAnimation}><Icon name="play" size={14} /> Start synchronized animation</button></div>{:else}<div class="component-graphs">{#each compiled.model.components as component, index}<GraphView graph={component} overlays={{ currentStates: [animationSnapshot.componentStates[index]], participantStates: animationSnapshot.overlay.participatingComponents.includes(index) ? [animationSnapshot.componentStates[index]] : [] }} />{/each}</div><AnimationControls snapshot={animationSnapshot} disabled={analysisBusy} onStep={id => animationOperation('animation.step', id)} onBack={() => animationOperation('animation.back')} onForward={() => animationOperation('animation.forward')} onReset={() => animationOperation('animation.reset')} />{/if}{/if}
+          {/if}
         {:else if inspector === 'checks'}
           <div class="check-controls"><label>Check<select bind:value={checkKind}><option value="safety">Safety & deadlock</option><option value="progress">Progress</option><option value="assertion">FLTL assertion</option><option value="internal">Internal-action cycle</option><option value="avoidance">Action avoidance</option></select></label>{#if checkKind === 'assertion'}<label>Assertion<select bind:value={assertionName}>{#each compiled?.model.assertions ?? [] as assertion}<option value={assertion.name}>{assertion.name}</option>{/each}</select></label><label class="checkbox"><input type="checkbox" bind:checked={fairChoice} /> Fair Choice</label>{:else if checkKind === 'avoidance'}<label>Avoided actions<input bind:value={avoidedActions} placeholder="tau, action, …" /></label>{/if}<button class="button button-primary" data-testid="run-check" disabled={!compiled?.original || analysisBusy} on:click={runCheck}>Run check</button></div>
           <CheckResultView result={checkResult} busy={analysisBusy && inspector === 'checks' && !checkResult} onReplay={replayWitness} />
-        {:else if inspector === 'animation'}
-          {#if compiled?.model.menus.length}
-            <section class="menu-metadata" aria-label="Menu and animation declarations">
-              <h3>Declared controls & scenes</h3>
-              <ul>{#each compiled.model.menus as menu}
-                <li data-enabled={menu.enabled}><strong>{menu.name}</strong><span>{menu.kind === 'menu' ? `Menu · ${menu.alphabet.length ? menu.alphabet.join(', ') : 'empty alphabet'}` : `${menu.scene} · ${menu.enabled ? 'enabled for this target' : `target ${menu.target} only`} · ${menu.actions.length} action mappings · ${menu.controls.length} control mappings${menu.parts.length ? ` · includes ${menu.parts.map(part => part.name).join(', ')}` : ''}`}</span></li>
-              {/each}</ul>
-              <p>Source declarations and relation mappings are preserved exactly; SceneBeans rendering is not simulated.</p>
-            </section>
-          {/if}
-          {#if !compiled}<div class="inspector-empty"><strong>Compile components first</strong><p>Manual synchronized animation does not require a completed composition.</p></div>{:else}{#if !animationSnapshot}<div class="inspector-empty"><p>{compiled.model.components.length} component graph{compiled.model.components.length === 1 ? '' : 's'} retained for {compiled.model.target}.</p><button class="button button-primary" data-testid="start-animation" disabled={analysisBusy} on:click={startAnimation}><Icon name="play" size={14} /> Start synchronized animation</button></div>{:else}<div class="component-graphs">{#each compiled.model.components as component, index}<GraphView graph={component} overlays={{ currentStates: [animationSnapshot.componentStates[index]], participantStates: animationSnapshot.overlay.participatingComponents.includes(index) ? [animationSnapshot.componentStates[index]] : [] }} />{/each}</div><AnimationControls snapshot={animationSnapshot} disabled={analysisBusy} onStep={id => animationOperation('animation.step', id)} onBack={() => animationOperation('animation.back')} onForward={() => animationOperation('animation.forward')} onReset={() => animationOperation('animation.reset')} />{/if}{/if}
         {:else}
-          <div class="export-panel"><h3>Portable, provenance-checked output</h3><p>Exports are generated in the analysis Worker from the selected current graph. Source export remains available even when compilation fails.</p><div class="toolbar-actions"><button class="button" disabled={!currentGraph || analysisBusy} on:click={() => exportGraph('json')}>Graph JSON</button><button class="button" disabled={!currentGraph || analysisBusy} on:click={() => exportGraph('aut')}>AUT</button><button class="button" disabled={!currentGraph || analysisBusy} on:click={() => exportGraph('dot')}>DOT</button><button class="button" disabled={!checkResult} on:click={() => downloadText(`${safeFileStem(modelName)}-check.json`, JSON.stringify({ document: { uri: documentUri, version: revision }, target: selectedTarget, result: checkResult }, null, 2), 'application/json')}>Check & witnesses</button><button class="button" on:click={() => downloadText(`${safeFileStem(modelName)}.fsp`, source)}>UTF-8 source</button></div>{#if currentGraph}<dl class="export-identity"><div><dt>Graph identity</dt><dd>{currentGraph.id}</dd></div><div><dt>Schema</dt><dd>{currentGraph.schema} / v{currentGraph.version}</dd></div><div><dt>Provenance</dt><dd>{JSON.stringify(currentGraph.provenance)}</dd></div></dl>{/if}</div>
+          <div class="export-panel"><h3>Portable, provenance-checked output</h3><p>Exports are generated in the analysis Worker from the selected current graph. Source export remains available even when compilation fails.</p><div class="toolbar-actions"><button class="button" disabled={!currentGraph || analysisBusy} on:click={() => exportGraph('json')}>Graph JSON</button><button class="button" disabled={!currentGraph || analysisBusy} on:click={() => exportGraph('aut')}>AUT</button><button class="button" disabled={!currentGraph || analysisBusy} on:click={() => exportGraph('dot')}>DOT</button><button class="button" disabled={!checkResult} on:click={() => downloadText(`${safeFileStem(modelName)}-check.json`, JSON.stringify({ document: { uri: documentUri, version: revision }, target: compiled?.model.target ?? selectedTarget, result: checkResult }, null, 2), 'application/json')}>Check & witnesses</button><button class="button" on:click={() => downloadText(`${safeFileStem(modelName)}.fsp`, source)}>UTF-8 source</button></div>{#if currentGraph}<dl class="export-identity"><div><dt>Graph identity</dt><dd>{currentGraph.id}</dd></div><div><dt>Schema</dt><dd>{currentGraph.schema} / v{currentGraph.version}</dd></div><div><dt>Provenance</dt><dd>{JSON.stringify(currentGraph.provenance)}</dd></div></dl>{/if}</div>
         {/if}
         </div>
       </section>

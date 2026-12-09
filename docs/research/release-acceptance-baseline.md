@@ -99,6 +99,6 @@ Useful benchmark fixtures are:
 - a 16-KiB/1,000-line ordinary document and a 256-KiB/10,000-line large document;
 - `DiningPhilosophers.lts`, whose captured classic graph has 7,774 states and 34,240 transitions;
 - a designated 100,000-state/500,000-transition Safety graph;
-- an 80-state/280-transition visual fixture and the existing 1100-range textual-fallback model.
+- a 200-state/1,000-transition visual fixture and the existing 1100-range textual-fallback model.
 
 The resulting thresholds and release decision rule are recorded in [ADR 0008](../adr/0008-first-release-acceptance-gates.md). They are accepted targets for the production implementation, not claims about current capability.

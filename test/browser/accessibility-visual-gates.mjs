@@ -117,15 +117,16 @@ export function registerAccessibilityVisualGates({ browser: getBrowser, baseUrl:
       await page.keyboard.up('Control');
       await page.keyboard.type('KEYBOARD = (go -> KEYBOARD).');
       assert.match(await sourceText(page), /KEYBOARD/);
-      await page.focus('[data-testid="target-input"]');
-      await page.keyboard.down('Control');
-      await page.keyboard.press('KeyA');
-      await page.keyboard.up('Control');
-      await page.keyboard.type('KEYBOARD');
       await page.focus('[data-testid="compile"]');
       await page.keyboard.press('Enter');
       await page.waitForSelector('.graph-renderer[data-render-mode="dagre"]');
       await page.waitForFunction(() => document.querySelector('.analysis-notice')?.textContent.includes('Compiled KEYBOARD'));
+      await page.focus('[data-testid="target-input"]');
+      await page.keyboard.press('ArrowDown');
+      await page.waitForFunction(() => document.querySelector('[data-testid="target-input"]')?.value === 'KEYBOARD');
+      await page.focus('[data-testid="compile"]');
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('.graph-renderer[data-render-mode="dagre"]');
       await page.waitForSelector('.trace-controls .action-list button code');
       assert.equal(await page.$eval('[data-testid="compile"]', button => button.disabled), false);
       await page.evaluate(() => {
@@ -147,8 +148,6 @@ export function registerAccessibilityVisualGates({ browser: getBrowser, baseUrl:
       assert.equal(await page.$eval('#inspector-tab-graph', tab => tab.getAttribute('aria-selected')), 'true');
       await page.keyboard.press('ArrowLeft');
       assert.equal(await page.$eval('#inspector-tab-exports', tab => tab.getAttribute('aria-selected')), 'true');
-      await page.keyboard.press('ArrowLeft');
-      assert.equal(await page.$eval('#inspector-tab-animation', tab => tab.getAttribute('aria-selected')), 'true');
       await page.keyboard.press('ArrowLeft');
       assert.equal(await page.$eval('#inspector-tab-checks', tab => tab.getAttribute('aria-selected')), 'true');
       await page.waitForSelector('[data-testid="run-check"]');
@@ -212,11 +211,6 @@ S[i:0..39] = (when i < 39 step[i] -> S[i+1]
       ];
       const reports = [];
       for (const fixture of fixtures) {
-        await page.focus('[data-testid="target-input"]');
-        await page.keyboard.down('Control');
-        await page.keyboard.press('KeyA');
-        await page.keyboard.up('Control');
-        await page.keyboard.type(fixture.target);
         await compileModel(page, {
           source: fixture.source, target: fixture.target, states: fixture.states, transitions: fixture.transitions,
         });

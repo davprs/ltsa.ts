@@ -1037,9 +1037,21 @@ export async function clickControl(page, pattern, selector = 'button, a, summary
 }
 
 export async function selectInspector(page, name) {
-  const labels = { graph: 'Graph & trace', checks: 'Checks', animation: 'Animate', exports: 'Exports' };
+  if (name === 'animation') {
+    await selectInspector(page, 'graph');
+    await clickControl(page, /^Component animation$/, '.visualization-tabs button');
+    await page.waitForFunction(() => [...document.querySelectorAll('.visualization-tabs button')]
+      .find(button => button.textContent.trim() === 'Component animation')?.getAttribute('aria-pressed') === 'true');
+    return;
+  }
+  const labels = { graph: 'Graph & trace', checks: 'Checks', exports: 'Exports' };
   await clickControl(page, new RegExp(`^${labels[name]}$`), 'button[role="tab"]');
   await page.waitForFunction(label => document.querySelector('button[role="tab"][aria-selected="true"]')?.textContent.trim() === label, {}, labels[name]);
+  if (name === 'graph' && await page.$('.visualization-tabs')) {
+    await clickControl(page, /^Composed graph$/, '.visualization-tabs button');
+    await page.waitForFunction(() => [...document.querySelectorAll('.visualization-tabs button')]
+      .find(button => button.textContent.trim() === 'Composed graph')?.getAttribute('aria-pressed') === 'true');
+  }
 }
 
 export async function setSource(page, source) {

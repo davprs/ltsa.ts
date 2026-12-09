@@ -2,6 +2,25 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { checkAssertion, checkProgress, checkSafety, compile, determinize, inspectActionAvoidance, inspectInternalActionCycle, minimize } from '../dist/index.js';
 
+test('automatic target policy preserves the API default and supports the workbench last-composition preference', () => {
+  const source = `
+    P = (go -> P).
+    ||FIRST = (P).
+    ||LAST = (P || P).
+  `;
+  const apiDefault = compile(source);
+  assert.equal(apiDefault.ok, true, JSON.stringify(apiDefault));
+  assert.equal(apiDefault.model.target, 'FIRST');
+
+  const workbenchDefault = compile(source, undefined, { automaticTarget: 'last' });
+  assert.equal(workbenchDefault.ok, true, JSON.stringify(workbenchDefault));
+  assert.equal(workbenchDefault.model.target, 'LAST');
+  assert.equal(compile(source, 'FIRST', { automaticTarget: 'last' }).model.target, 'FIRST', 'an explicit target always wins');
+  assert.equal(compile('P = (go -> P).\nQ = (go -> Q).', undefined, { automaticTarget: 'last' }).model.target, 'P',
+    'the process-only fallback remains the first process');
+  assert.equal(compile(source, undefined, { automaticTarget: 'newest' }).diagnostics[0].code, 'invalid-options');
+});
+
 test('action prefix and recursion produce a cycle; STOP and END are distinct', () => {
   const result = compile('P = (tick -> P | stop -> STOP | finish -> END).');
   assert.equal(result.ok, true, JSON.stringify(result));

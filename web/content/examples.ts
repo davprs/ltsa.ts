@@ -231,7 +231,7 @@ export const EXAMPLES: readonly LearningExample[] = deepFreeze([
     goal: 'See shared actions synchronize every alphabet participant; compare with the independent Replicated task crew.',
     prerequisites: ['constant'], source: rendezvousSource, target: 'RENDEZVOUS',
     concepts: ['parallel composition', 'shared alphabet', 'synchronization', 'multiway rendezvous'],
-    suggestedExperiment: 'Animate components and select ready: all three components participate and change together. Repeat with work.',
+    suggestedExperiment: 'Under Graph & trace, choose Component animation and select ready: all three components participate and change together. Repeat with work.',
     expectedResult: {
       summary: 'RENDEZVOUS has 2 states and 2 synchronized transitions; ready and work each involve all three components.',
       composition: 'completed', states: 2, transitions: 2, safety: { kind: 'satisfied' },
@@ -345,7 +345,7 @@ export const EXAMPLES: readonly LearningExample[] = deepFreeze([
     id: 'crew', revision: 1, title: 'Replicated task crew', level: 'core',
     goal: 'Expand independent labelled copies whose disjoint actions interleave without synchronization.',
     prerequisites: ['constant'], source: taskCrewSource, target: 'TEAM', concepts: ['forall', 'replication', 'independent composition'],
-    suggestedExperiment: 'Animate begin for one agent and confirm only that component participates; compare the three-party rendezvous.',
+    suggestedExperiment: 'Under Graph & trace, choose Component animation and animate begin for one agent; confirm only that component participates, then compare the three-party rendezvous.',
     expectedResult: {
       summary: 'Three independent two-state tasks compose to 8 states and 24 transitions.',
       composition: 'completed', states: 8, transitions: 24, safety: { kind: 'satisfied' },
